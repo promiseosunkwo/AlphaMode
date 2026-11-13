@@ -4,12 +4,16 @@
         <span>Showing @FirstItem–@LastItem of @TotalItems</span>
         <div>
             <button disabled="@(CurrentPage <= 1)" @onclick="() => SelectPageAsync(CurrentPage - 1)">Previous</button>
+
             @foreach (var page in VisiblePages)
             {
-                <button class="@(page == CurrentPage ? "active" : null)"
+                <button class="@(page == CurrentPage ? "active" : "")"
                         aria-current="@(page == CurrentPage ? "page" : null)"
-                        @onclick="() => SelectPageAsync(page)">@page</button>
+                        @onclick="() => SelectPageAsync(page)">
+                    @(page)
+                </button>
             }
+
             <button disabled="@(CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(CurrentPage + 1)">Next</button>
         </div>
     </nav>
