@@ -1,5 +1,44 @@
 @using AlphaMode.Application.Dashboards.DTOs
-<section id="matches" class="section"><div class="alpha-container"><div class="section-heading"><p class="eyebrow">Match Centre</p><h2>Recent Results</h2></div>
-@if (Matches.Count == 0) { <p>No completed tournament results are available yet.</p> } else { <div class="matches-list">@foreach (var match in Matches.Take(3)) { <div class="match-row"><span>@match.GameName</span><strong>@match.PlayerOneName</strong><b>@Score(match)</b><strong>@match.PlayerTwoName</strong><small>@match.Status</small></div> }</div> }
-</div></section>
-@code { [Parameter] public IReadOnlyList<UserMatchDto> Matches { get; set; } = []; private static string Score(UserMatchDto match) => match.PlayerOneScore.HasValue ? $"{match.PlayerOneScore} - {match.PlayerTwoScore}" : "VS"; }
+
+<section id="matches" class="section">
+    <div class="alpha-container">
+        <div class="section-heading"><p class="eyebrow">Match Centre</p><h2>Recent Results</h2></div>
+        <LoadingSection IsLoading="IsLoading" Label="Loading recent results">
+            <Placeholder>
+                <ContentSkeleton Variant="table" Rows="3" CssClass="matches-list" ItemClass="match-row" Columns="5" Announce="false" />
+            </Placeholder>
+            <ChildContent>
+                @if (Error is not null)
+                {
+                    <ErrorState Message="@Error" OnRetry="OnRetry" />
+                }
+                else if (Matches.Count == 0)
+                {
+                    <p>No completed tournament results are available yet.</p>
+                }
+                else
+                {
+                    <div class="matches-list">
+                        @foreach (var match in Matches.Take(3))
+                        {
+                            <div class="match-row">
+                                <span>@match.GameName</span><strong>@match.PlayerOneName</strong><b>@Score(match)</b>
+                                <strong>@match.PlayerTwoName</strong><small>@match.Status</small>
+                            </div>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </LoadingSection>
+    </div>
+</section>
+
+@code {
+    [Parameter] public IReadOnlyList<UserMatchDto> Matches { get; set; } = [];
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    private static string Score(UserMatchDto match) => match.PlayerOneScore.HasValue
+        ? $"{match.PlayerOneScore} - {match.PlayerTwoScore}" : "VS";
+}

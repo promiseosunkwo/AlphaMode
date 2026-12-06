@@ -1,8 +1,8 @@
-<div class="loading-overlay-host" aria-busy="@IsLoading">
-    @ChildContent
+<div class="loading-overlay-host">
+    <div aria-busy="@(IsLoading ? "true" : "false")">@ChildContent</div>
     @if (IsLoading)
     {
-        <div class="loading-overlay" role="status"><LoadingSpinner Label="@Label" /><span>@Label</span></div>
+        <div class="loading-overlay" role="status"><LoadingSpinner Announce="false" /><span>@Label</span></div>
     }
 </div>
 

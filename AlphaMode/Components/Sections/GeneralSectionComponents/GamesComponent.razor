@@ -1,6 +1,48 @@
 @using AlphaMode.Application.Games.DTOs
-<!-- Active games are supplied by the database-backed landing page. -->
-<section id="games" class="section"><div class="alpha-container"><div class="section-heading"><p class="eyebrow">Choose Your Battle</p><h2>Featured Games</h2></div>
-@if (Games.Count == 0) { <p>No active games are available yet.</p> } else { <div class="game-grid">@foreach (var game in Games.Take(4)) { <div class="game-card"><div class="game-icon">🎮</div><h3>@game.Name</h3><p>@game.Platform · @game.TournamentCount tournament@(game.TournamentCount == 1 ? "" : "s")</p></div> }</div> }
-</div></section>
-@code { [Parameter] public IReadOnlyList<GameDto> Games { get; set; } = []; }
+
+<section id="games" class="section">
+    <div class="alpha-container">
+        <div class="section-heading"><p class="eyebrow">Choose Your Battle</p><h2>Featured Games</h2></div>
+        <LoadingSection IsLoading="IsLoading" Label="Loading featured games">
+            <Placeholder>
+                <ContentSkeleton Rows="4" CssClass="game-grid" ItemClass="game-card" Announce="false">
+                    <ItemContent>
+                        <span class="skeleton-line game-icon-placeholder"></span>
+                        <span class="skeleton-line skeleton-line-title"></span>
+                        <span class="skeleton-line"></span>
+                    </ItemContent>
+                </ContentSkeleton>
+            </Placeholder>
+            <ChildContent>
+                @if (Error is not null)
+                {
+                    <ErrorState Message="@Error" OnRetry="OnRetry" />
+                }
+                else if (Games.Count == 0)
+                {
+                    <p>No active games are available yet.</p>
+                }
+                else
+                {
+                    <div class="game-grid">
+                        @foreach (var game in Games.Take(4))
+                        {
+                            <div class="game-card">
+                                <div class="game-icon">🎮</div>
+                                <h3>@game.Name</h3>
+                                <p>@game.Platform · @game.TournamentCount tournament@(game.TournamentCount == 1 ? "" : "s")</p>
+                            </div>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </LoadingSection>
+    </div>
+</section>
+
+@code {
+    [Parameter] public IReadOnlyList<GameDto> Games { get; set; } = [];
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+}

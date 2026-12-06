@@ -19,35 +19,78 @@
                 <a href="#how-it-works" class="btn btn-outline btn-large">How It Works</a>
             </div>
 
-            <div class="hero-stats">
-                <div>
-                    <strong>@Stats.ActivePlayers.ToString("N0")</strong>
-                    <span>Players</span>
-                </div>
-                <div>
-                    <strong>@Stats.PublishedTournaments.ToString("N0")</strong>
-                    <span>Tournaments</span>
-                </div>
-                <div>
-                    <strong>@Stats.PrizesPaid.ToString("N0")</strong>
-                    <span>Prizes Paid</span>
-                </div>
-            </div>
+            <LoadingSection IsLoading="StatsLoading" Label="Loading AlphaMode statistics">
+                <Placeholder>
+                    <ContentSkeleton Variant="statistic" Rows="3" CssClass="hero-stats" Announce="false">
+                        <ItemContent><span class="skeleton-line"></span><span class="skeleton-line skeleton-line-short"></span></ItemContent>
+                    </ContentSkeleton>
+                </Placeholder>
+                <ChildContent>
+                    @if (StatsError is not null)
+                    {
+                        <ErrorState Message="@StatsError" OnRetry="OnRetryStats" />
+                    }
+                    else
+                    {
+                        <div class="hero-stats">
+                            <div>
+                                <strong>@Stats.ActivePlayers.ToString("N0")</strong>
+                                <span>Players</span>
+                            </div>
+                            <div>
+                                <strong>@Stats.PublishedTournaments.ToString("N0")</strong>
+                                <span>Tournaments</span>
+                            </div>
+                            <div>
+                                <strong>@Stats.PrizesPaid.ToString("N0")</strong>
+                                <span>Prizes Paid</span>
+                            </div>
+                        </div>
+                    }
+                </ChildContent>
+            </LoadingSection>
         </div>
 
         <div class="hero-card">
-            <div class="live-badge">@(FeaturedTournament is null ? "NEXT EVENT" : FeaturedTournament.Status.ToString().ToUpperInvariant())</div>
-            <h3>@(FeaturedTournament?.Name ?? "New tournaments coming soon")</h3>
-            <p>@(FeaturedTournament is null ? "Create an account and be ready for the next competition." : $"{FeaturedTournament.RegisteredPlayers} / {FeaturedTournament.MaxPlayers} players · {FeaturedTournament.Format}")</p>
+            <LoadingSection IsLoading="TournamentLoading" Label="Loading featured tournament">
+                <Placeholder>
+                    <ContentSkeleton Variant="section" Rows="1" CssClass="hero-feature-skeleton" Announce="false" />
+                </Placeholder>
+                <ChildContent>
+                    <div class="live-badge">@(FeaturedTournament is null ? "NEXT EVENT" : FeaturedTournament.Status.ToString().ToUpperInvariant())</div>
+                    <h3>@(FeaturedTournament?.Name ?? (TournamentUnavailable ? "Featured tournament unavailable" : "New tournaments coming soon"))</h3>
+                    <p>@(FeaturedTournament is null
+                        ? (TournamentUnavailable ? "Browse the tournament directory to see what’s available." : "Create an account and be ready for the next competition.")
+                        : $"{FeaturedTournament.RegisteredPlayers} / {FeaturedTournament.MaxPlayers} players · {FeaturedTournament.Format}")</p>
+                </ChildContent>
+            </LoadingSection>
 
-            @if (FeaturedMatch is not null)
-            {
-                <div class="match-preview"><div class="player"><div class="avatar">@Initial(FeaturedMatch.PlayerOneName)</div><span>@FeaturedMatch.PlayerOneName</span></div><strong>@Score</strong><div class="player"><div class="avatar">@Initial(FeaturedMatch.PlayerTwoName)</div><span>@FeaturedMatch.PlayerTwoName</span></div></div>
-            }
+            <LoadingSection IsLoading="MatchLoading" Label="Loading featured match">
+                <Placeholder>
+                    <ContentSkeleton Variant="table" Rows="1" CssClass="hero-match-skeleton" Announce="false" />
+                </Placeholder>
+                <ChildContent>
+                    @if (FeaturedMatch is not null)
+                    {
+                        <div class="match-preview">
+                            <div class="player"><div class="avatar">@Initial(FeaturedMatch.PlayerOneName)</div><span>@FeaturedMatch.PlayerOneName</span></div>
+                            <strong>@Score</strong>
+                            <div class="player"><div class="avatar">@Initial(FeaturedMatch.PlayerTwoName)</div><span>@FeaturedMatch.PlayerTwoName</span></div>
+                        </div>
+                    }
+                </ChildContent>
+            </LoadingSection>
 
             <div class="prize-box">
                 <span>Prize Pool</span>
-                <strong>@((FeaturedTournament?.EntryFee * FeaturedTournament?.RegisteredPlayers ?? 0).ToString("N0"))</strong>
+                @if (TournamentLoading)
+                {
+                    <span class="skeleton-line skeleton-line-short" aria-hidden="true"></span>
+                }
+                else
+                {
+                    <strong>@(TournamentUnavailable ? "—" : (FeaturedTournament?.EntryFee * FeaturedTournament?.RegisteredPlayers ?? 0).ToString("N0"))</strong>
+                }
             </div>
 
             <a href="/tournaments" class="btn btn-primary w-100">Register</a>
@@ -57,6 +100,12 @@
 
 @code {
     [Parameter] public AlphaMode.Application.Dashboards.DTOs.PublicHomeStatsDto Stats { get; set; } = new();
+    [Parameter] public bool StatsLoading { get; set; }
+    [Parameter] public bool TournamentLoading { get; set; }
+    [Parameter] public bool MatchLoading { get; set; }
+    [Parameter] public bool TournamentUnavailable { get; set; }
+    [Parameter] public string? StatsError { get; set; }
+    [Parameter] public EventCallback OnRetryStats { get; set; }
     [Parameter] public AlphaMode.Application.Tournaments.DTOs.TournamentDto? FeaturedTournament { get; set; }
     [Parameter] public AlphaMode.Application.Dashboards.DTOs.UserMatchDto? FeaturedMatch { get; set; }
     private string Score => FeaturedMatch?.PlayerOneScore.HasValue == true ? $"{FeaturedMatch.PlayerOneScore} - {FeaturedMatch.PlayerTwoScore}" : "VS";

@@ -1,5 +1,7 @@
 @page "/tournaments/{Slug}"
 @rendermode InteractiveServer
+@attribute [StreamRendering(true)]
+@implements IDisposable
 @using AlphaMode.Application.TournamentFixtures.DTOs
 @using AlphaMode.Application.TournamentFixtures.Interfaces
 @using AlphaMode.Application.Tournaments.DTOs
@@ -8,12 +10,296 @@
 @using AlphaMode.Domain.Enums
 @inject ITournamentService TournamentService
 @inject ITournamentFixtureService FixtureService
+@inject PersistentComponentState PersistentState
+@inject ILogger<TournamentPublicDetailsPage> Logger
 
-<PageTitle>@(tournament?.Name ?? "Tournament") | AlphaMode</PageTitle><div class="alpha-page"><Navbar /><main class="public-main">
-@if (isLoading) { <section class="public-section"><ContentSkeleton Rows="9" /></section> } else if (!string.IsNullOrWhiteSpace(errorMessage)) { <section class="public-section"><ErrorState Message="@errorMessage" OnRetry="LoadAsync" /></section> } else if (tournament is not null) {
-<section class="public-detail-hero" style="@Cover"><div><span class="public-pill">@tournament.Status</span><small>@tournament.GameName · @tournament.Format</small><h1>@tournament.Name</h1><p>@tournament.Description</p><div><a class="public-button" href="/register">Join AlphaMode</a>@if (fixtures?.FixturesGenerated == true) { <a class="public-button secondary" href="/tournaments/@tournament.Id/bracket">Open full bracket</a> }</div></div></section>
-<section class="public-section"><div class="public-facts"><div><span>Starts</span><strong>@tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</strong></div><div><span>Players</span><strong>@tournament.RegisteredPlayers / @tournament.MaxPlayers</strong></div><div><span>Entry</span><strong>@(tournament.EntryFee == 0 ? "Free" : tournament.EntryFee.ToString("N0"))</strong></div><div><span>Format</span><strong>@tournament.Format</strong></div></div><div class="public-section-heading"><div><span>Schedule</span><h2>Tournament fixtures</h2></div></div>
-@if (fixtures?.FixturesGenerated != true || fixtures.Rounds.Count == 0) { <EmptyState Title="Fixtures coming soon" Message="The tournament organizer has not published the bracket or schedule yet." /> } else { <div class="public-rounds">@foreach (var round in VisibleRounds) { <section><header><h3>@round.Name</h3><span>@round.Matches.Count matches</span></header>@foreach (var match in round.Matches) { <article><span>@match.PlayerOneName</span><b>@Score(match)</b><span>@match.PlayerTwoName</span><small>@(match.ScheduledAt?.ToLocalTime().ToString("dd MMM · HH:mm") ?? match.Status.ToString())</small></article> }</section> }</div>@if (tournament.Format == TournamentFormat.League) { <Pagination CurrentPage="fixturePage" CurrentPageChanged="ChangeFixturePage" PageSize="MatchweeksPerPage" TotalItems="@fixtures.Rounds.Count" AriaLabel="League matchweek pages" /> } }
-</section> }
-</main><Footer /></div>
-@code { [Parameter] public string Slug { get; set; } = string.Empty; private const int MatchweeksPerPage = 4; private TournamentDto? tournament; private TournamentFixtureDto? fixtures; private int fixturePage = 1; private bool isLoading; private string? errorMessage; private IEnumerable<FixtureRoundDto> VisibleRounds => tournament?.Format == TournamentFormat.League ? (fixtures?.Rounds ?? []).Skip((fixturePage - 1) * MatchweeksPerPage).Take(MatchweeksPerPage) : fixtures?.Rounds ?? []; private string Cover => string.IsNullOrWhiteSpace(tournament?.ImageUrl) ? "" : $"background-image:linear-gradient(90deg,#10131bee,#10131b88),url('{tournament.ImageUrl}')"; protected override Task OnParametersSetAsync() => LoadAsync(); private async Task LoadAsync() { isLoading = true; errorMessage = null; fixturePage = 1; try { var result = await TournamentService.GetBySlugAsync(Slug); if (!result.Succeeded || result.Value is null) { errorMessage = result.Error ?? "Tournament not found."; return; } tournament = result.Value; if (tournament.Status is TournamentStatus.Draft or TournamentStatus.Cancelled) { errorMessage = "This tournament is not publicly available."; tournament = null; return; } var fixtureResult = await FixtureService.GetAsync(tournament.Id); if (fixtureResult.Succeeded) fixtures = fixtureResult.Value; } finally { isLoading = false; } } private Task ChangeFixturePage(int value) { fixturePage = value; return Task.CompletedTask; } private static string Score(FixtureMatchDto x) => x.HasScore ? $"{x.PlayerOneScore} – {x.PlayerTwoScore}" : "vs"; }
+<PageTitle>@(tournament?.Name ?? "Tournament") | AlphaMode</PageTitle>
+<div class="alpha-page loading-pilot">
+    <Navbar />
+    <main class="public-main">
+        <LoadingSection IsLoading="tournamentLoading" Label="Loading tournament details">
+            <Placeholder>
+                <div class="public-detail-hero">
+                    <ContentSkeleton Variant="section" Rows="1" CssClass="tournament-hero-skeleton" Announce="false" />
+                </div>
+                <section class="public-section">
+                    <ContentSkeleton Variant="statistic" Rows="4" CssClass="public-facts" Announce="false" />
+                </section>
+            </Placeholder>
+            <ChildContent>
+                @if (tournamentError is not null)
+                {
+                    <section class="public-section">
+                        <h1>Tournament</h1>
+                        <ErrorState Message="@tournamentError" OnRetry="ReloadTournamentAsync" />
+                    </section>
+                }
+                else if (tournament is not null)
+                {
+                    <section class="public-detail-hero" style="@Cover">
+                        <div class="loading-reveal">
+                            <span class="public-pill">@tournament.Status</span>
+                            <small>@tournament.GameName · @tournament.Format</small>
+                            <h1>@tournament.Name</h1>
+                            <p>@tournament.Description</p>
+                            <div>
+                                <a class="public-button" href="/register">Join AlphaMode</a>
+                                @if (fixtures?.FixturesGenerated == true)
+                                {
+                                    <a class="public-button secondary" href="/tournaments/@tournament.Id/bracket">Open full bracket</a>
+                                }
+                            </div>
+                        </div>
+                    </section>
+                    <section class="public-section">
+                        <div class="public-facts">
+                            <div><span>Starts</span><strong>@tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</strong></div>
+                            <div><span>Players</span><strong>@tournament.RegisteredPlayers / @tournament.MaxPlayers</strong></div>
+                            <div><span>Entry</span><strong>@(tournament.EntryFee == 0 ? "Free" : tournament.EntryFee.ToString("N0"))</strong></div>
+                            <div><span>Format</span><strong>@tournament.Format</strong></div>
+                        </div>
+                        <div class="public-section-heading"><div><span>Schedule</span><h2>Tournament fixtures</h2></div></div>
+                        <LoadingSection IsLoading="fixturesLoading" Label="Loading tournament fixtures">
+                            <Placeholder>
+                                <div class="public-rounds">
+                                    <section>
+                                        <header aria-hidden="true"><span class="skeleton-line"></span></header>
+                                        <ContentSkeleton Variant="table" Rows="3" Columns="4" CssClass="fixture-skeleton" Announce="false" />
+                                    </section>
+                                </div>
+                            </Placeholder>
+                            <ChildContent>
+                                @if (fixtureError is not null)
+                                {
+                                    <ErrorState Message="@fixtureError" OnRetry="RetryFixturesAsync" />
+                                }
+                                else if (fixtures?.FixturesGenerated != true || fixtures.Rounds.Count == 0)
+                                {
+                                    <EmptyState Title="Fixtures coming soon" Message="The tournament organizer has not published the bracket or schedule yet." />
+                                }
+                                else
+                                {
+                                    <div class="public-rounds loading-reveal">
+                                        @foreach (var round in VisibleRounds)
+                                        {
+                                            <section>
+                                                <header><h3>@round.Name</h3><span>@round.Matches.Count matches</span></header>
+                                                @foreach (var match in round.Matches)
+                                                {
+                                                    <article>
+                                                        <span>@match.PlayerOneName</span><b>@Score(match)</b><span>@match.PlayerTwoName</span>
+                                                        <small>@(match.ScheduledAt?.ToLocalTime().ToString("dd MMM · HH:mm") ?? match.Status.ToString())</small>
+                                                    </article>
+                                                }
+                                            </section>
+                                        }
+                                    </div>
+                                    @if (tournament.Format == TournamentFormat.League)
+                                    {
+                                        <Pagination CurrentPage="fixturePage" CurrentPageChanged="ChangeFixturePage" PageSize="MatchweeksPerPage"
+                                                    TotalItems="@fixtures.Rounds.Count" AriaLabel="League matchweek pages" />
+                                    }
+                                }
+                            </ChildContent>
+                        </LoadingSection>
+                    </section>
+                }
+            </ChildContent>
+        </LoadingSection>
+    </main>
+    <Footer />
+</div>
+
+@code {
+    private const int MatchweeksPerPage = 4;
+    private const int MaxPersistedMatches = 64;
+    private readonly SemaphoreSlim queryQueue = new(1);
+    private readonly CancellationTokenSource lifetime = new();
+    private PersistingComponentStateSubscription? persistence;
+    private TournamentDto? tournament;
+    private TournamentFixtureDto? fixtures;
+    private string? loadedSlug;
+    private string? tournamentError;
+    private string? fixtureError;
+    private int requestVersion;
+    private int fixturePage = 1;
+    private bool tournamentLoading = true;
+    private bool fixturesLoading;
+
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private IEnumerable<FixtureRoundDto> VisibleRounds => tournament?.Format == TournamentFormat.League
+        ? (fixtures?.Rounds ?? []).Skip((fixturePage - 1) * MatchweeksPerPage).Take(MatchweeksPerPage)
+        : fixtures?.Rounds ?? [];
+
+    private string Cover => string.IsNullOrWhiteSpace(tournament?.ImageUrl) ? ""
+        : $"background-image:linear-gradient(90deg,#10131bee,#10131b88),url('{tournament.ImageUrl}')";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.Equals(loadedSlug, Slug, StringComparison.Ordinal)) return;
+
+        var slug = Slug;
+        loadedSlug = slug;
+        var key = $"public-tournament:{slug}";
+        if (PersistentState.TryTakeFromJson<TournamentSnapshot>(key, out var state) && state is not null)
+        {
+            tournament = state.Tournament;
+            tournamentLoading = false;
+            fixtures = state.Fixtures;
+            tournamentError = state.TournamentError;
+            fixtureError = state.FixtureError;
+            if (state.ReloadFixtures) await RetryFixturesAsync();
+            return;
+        }
+
+        await ReloadTournamentAsync();
+        if (!lifetime.IsCancellationRequested && string.Equals(loadedSlug, slug, StringComparison.Ordinal))
+        {
+            persistence ??= PersistentState.RegisterOnPersisting(PersistTournamentAsync, InteractiveServer);
+        }
+    }
+
+    private async Task ReloadTournamentAsync()
+    {
+        var slug = Slug;
+        var version = ++requestVersion;
+        var token = lifetime.Token;
+        tournament = null;
+        fixtures = null;
+        tournamentError = null;
+        fixtureError = null;
+        tournamentLoading = true;
+        fixturesLoading = false;
+        fixturePage = 1;
+
+        try
+        {
+            await queryQueue.WaitAsync(token);
+            try
+            {
+                if (!IsCurrent(version)) return;
+
+                var result = await TournamentService.GetBySlugAsync(slug, token);
+                if (!IsCurrent(version)) return;
+
+                if (!result.Succeeded || result.Value is null)
+                {
+                    tournamentError = "The tournament could not be found or loaded.";
+                    return;
+                }
+
+                if (result.Value.Status is TournamentStatus.Draft or TournamentStatus.Cancelled)
+                {
+                    tournamentError = "This tournament is not publicly available.";
+                    return;
+                }
+
+                tournament = result.Value;
+            }
+            finally
+            {
+                queryQueue.Release();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrent(version))
+            {
+                Logger.LogWarning(ex, "Unable to load public tournament {Slug}", slug);
+                tournamentError = "The tournament could not be loaded.";
+            }
+            return;
+        }
+        finally
+        {
+            if (IsCurrent(version)) tournamentLoading = false;
+        }
+
+        if (IsCurrent(version) && tournament is not null)
+            await LoadFixturesAsync(tournament.Id, version, token);
+    }
+
+    private Task RetryFixturesAsync() => tournament is null || fixturesLoading
+        ? Task.CompletedTask
+        : LoadFixturesAsync(tournament.Id, requestVersion, lifetime.Token);
+
+    private async Task LoadFixturesAsync(Guid tournamentId, int version, CancellationToken token)
+    {
+        fixturesLoading = true;
+        fixtureError = null;
+        StateHasChanged();
+
+        try
+        {
+            await queryQueue.WaitAsync(token);
+            try
+            {
+                if (!IsCurrent(version)) return;
+
+                var result = await FixtureService.GetAsync(tournamentId, token);
+                if (!IsCurrent(version)) return;
+
+                if (result.Succeeded)
+                    fixtures = result.Value;
+                else
+                    fixtureError = "Could not load tournament fixtures.";
+            }
+            finally
+            {
+                queryQueue.Release();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrent(version))
+            {
+                Logger.LogWarning(ex, "Unable to load public fixtures for tournament {TournamentId}", tournamentId);
+                fixtureError = "Could not load tournament fixtures.";
+            }
+        }
+        finally
+        {
+            if (IsCurrent(version))
+            {
+                fixturesLoading = false;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private Task PersistTournamentAsync()
+    {
+        if (!tournamentLoading)
+        {
+            // Large brackets remain server-side and can be fetched again after the handoff.
+            var reloadFixtures = fixturesLoading || (fixtures?.Rounds.Count ?? 0) > MaxPersistedMatches ||
+                (fixtures?.Rounds.Sum(round => round.Matches.Count) ?? 0) > MaxPersistedMatches;
+            PersistentState.PersistAsJson($"public-tournament:{loadedSlug}",
+                new TournamentSnapshot(tournament, reloadFixtures ? null : fixtures, tournamentError, fixtureError, reloadFixtures));
+        }
+        return Task.CompletedTask;
+    }
+
+    private bool IsCurrent(int version) => !lifetime.IsCancellationRequested && version == requestVersion;
+    private void ChangeFixturePage(int value) => fixturePage = value;
+    private static string Score(FixtureMatchDto match) => match.HasScore ? $"{match.PlayerOneScore} – {match.PlayerTwoScore}" : "vs";
+
+    public void Dispose()
+    {
+        persistence?.Dispose();
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+
+    private sealed record TournamentSnapshot(TournamentDto? Tournament, TournamentFixtureDto? Fixtures,
+        string? TournamentError, string? FixtureError, bool ReloadFixtures);
+}

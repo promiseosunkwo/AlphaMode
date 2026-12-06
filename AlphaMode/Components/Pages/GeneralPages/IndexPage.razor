@@ -1,7 +1,10 @@
 @page "/index"
 @rendermode InteractiveServer
+@attribute [StreamRendering(true)]
+@implements IDisposable
 @using AlphaMode.Components.Sections.GeneralSectionComponents
 @using AlphaMode.Components.Sections.Shared
+@using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.Dashboards.DTOs
 @using AlphaMode.Application.Dashboards.Interfaces
 @using AlphaMode.Application.FootballRankings.DTOs
@@ -15,84 +18,175 @@
 @inject ITournamentService TournamentService
 @inject IGameService GameService
 @inject IRankingQueryService RankingService
+@inject PersistentComponentState PersistentState
+@inject ILogger<IndexPage> Logger
 
-<div class="alpha-page">
+<div class="alpha-page loading-pilot">
     <Navbar />
-    @if (isLoading)
-    {
-        <main class="public-main"><section class="public-section"><ContentSkeleton Rows="10" /></section></main>
-    }
-    else if (!string.IsNullOrWhiteSpace(errorMessage))
-    {
-        <main class="public-main"><section class="public-section"><ErrorState Message="@errorMessage" OnRetry="LoadAsync" /></section></main>
-    }
-    else
-    {
-        <HeroComponent Stats="stats" FeaturedTournament="featuredTournament" FeaturedMatch="featuredMatch" />
-        <GamesComponent Games="games" />
-        <TournamentComponent Tournaments="featuredTournaments" />
-        <MatchesComponent Matches="recentMatches" />
-        <LeaderboardComponent Players="leaders" GameName="@leaderboardGameName" />
-    }
-    <HowItWorksComponent />
-    <CTAComponent />
+    <main>
+        <HeroComponent Stats="@(data.Stats?.Value ?? new())"
+                       StatsLoading="@(data.Stats is null)" StatsError="@data.Stats?.Error" OnRetryStats="LoadStatsAsync"
+                       FeaturedTournament="data.Tournaments?.Value?.FirstOrDefault()"
+                       TournamentLoading="@(data.Tournaments is null)" TournamentUnavailable="@(data.Tournaments?.Succeeded == false)"
+                       FeaturedMatch="data.Matches?.Value?.Featured" MatchLoading="@(data.Matches is null)" />
+        <GamesComponent Games="@(data.Games?.Value ?? [])" IsLoading="@(data.Games is null)"
+                        Error="@data.Games?.Error" OnRetry="LoadGamesAndRankingsAsync" />
+        <TournamentComponent Tournaments="@(data.Tournaments?.Value ?? [])" IsLoading="@(data.Tournaments is null)"
+                             Error="@data.Tournaments?.Error" OnRetry="LoadTournamentsAsync" />
+        <MatchesComponent Matches="@(data.Matches?.Value?.Recent ?? [])" IsLoading="@(data.Matches is null)"
+                          Error="@data.Matches?.Error" OnRetry="LoadMatchesAsync" />
+        <LeaderboardComponent Players="@(data.Rankings?.Value ?? [])" GameName="@(data.Games?.Value?.FirstOrDefault()?.Name ?? "Global")"
+                              IsLoading="@(data.Rankings is null)" Error="@data.Rankings?.Error"
+                              OnRetry="RetryRankingsAsync" />
+        <HowItWorksComponent />
+        <CTAComponent />
+    </main>
     <Footer />
 </div>
 
 @code {
-    private PublicHomeStatsDto stats = new();
-    private IReadOnlyList<GameDto> games = [];
-    private IReadOnlyList<TournamentDto> featuredTournaments = [];
-    private IReadOnlyList<UserMatchDto> recentMatches = [];
-    private IReadOnlyList<LeaderboardEntryDto> leaders = [];
-    private TournamentDto? featuredTournament;
-    private UserMatchDto? featuredMatch;
-    private string leaderboardGameName = "Global";
-    private bool isLoading;
-    private string? errorMessage;
+    private const string StateKey = "public-home";
+    private readonly SemaphoreSlim queryQueue = new(1);
+    private readonly CancellationTokenSource lifetime = new();
+    private HomeData data = new();
+    private PersistingComponentStateSubscription? persistence;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
-
-    private async Task LoadAsync()
+    protected override async Task OnInitializedAsync()
     {
-        isLoading = true;
-        errorMessage = null;
+        if (PersistentState.TryTakeFromJson<HomeData>(StateKey, out var restored) && restored is not null)
+        {
+            data = restored;
+            return;
+        }
+
+        await LoadStatsAsync();
+        await LoadTournamentsAsync();
+        await LoadGamesAsync();
+        await LoadMatchesAsync();
+        await LoadRankingsAsync();
+
+        if (!lifetime.IsCancellationRequested)
+        {
+            persistence = PersistentState.RegisterOnPersisting(() =>
+            {
+                PersistentState.PersistAsJson(StateKey, data);
+                return Task.CompletedTask;
+            }, InteractiveServer);
+        }
+    }
+
+    private Task LoadStatsAsync() => LoadSectionAsync(
+        DashboardService.GetPublicHomeStatsAsync, result => data.Stats = result, "statistics");
+
+    private Task LoadTournamentsAsync() => LoadSectionAsync<IReadOnlyList<TournamentDto>>(async token =>
+    {
+        var result = await TournamentService.GetAllAsync(token);
+        if (!result.Succeeded) return result;
+
+        return Result<IReadOnlyList<TournamentDto>>.Success((result.Value ?? [])
+            .Where(x => x.Status is not TournamentStatus.Draft and not TournamentStatus.Cancelled)
+            .OrderBy(x => x.Status == TournamentStatus.Live ? 0 : x.Status == TournamentStatus.RegistrationOpen ? 1 : 2)
+            .ThenBy(x => x.StartDate)
+            .Take(3).ToArray());
+    }, result => data.Tournaments = result, "featured tournaments");
+
+    private Task LoadGamesAsync() => LoadSectionAsync<IReadOnlyList<GameDto>>(async token =>
+    {
+        var result = await GameService.GetActiveAsync(token);
+        return result.Succeeded ? Result<IReadOnlyList<GameDto>>.Success((result.Value ?? []).Take(4).ToArray()) : result;
+    }, result => data.Games = result, "featured games");
+
+    private Task LoadMatchesAsync() => LoadSectionAsync<HomeMatches>(async token =>
+    {
+        var result = await DashboardService.GetPublicTournamentMatchesAsync(token);
+        if (!result.Succeeded) return Result<HomeMatches>.Failure("Match results are unavailable.");
+
+        var matches = result.Value ?? [];
+        var recent = matches.Where(x => x.Status == MatchStatus.Completed)
+            .OrderByDescending(x => x.ScheduledAt).Take(3).ToArray();
+        return Result<HomeMatches>.Success(new(matches.FirstOrDefault(x => x.Status == MatchStatus.Live)
+            ?? recent.FirstOrDefault(), recent));
+    }, result => data.Matches = result, "recent results");
+
+    private async Task LoadGamesAndRankingsAsync()
+    {
+        if (data.Games is null) return;
+
+        data.Rankings = null;
+        await LoadGamesAsync();
+        await LoadRankingsAsync();
+    }
+
+    private Task RetryRankingsAsync() => data.Games?.Succeeded == false ? LoadGamesAndRankingsAsync() : LoadRankingsAsync();
+
+    private Task LoadRankingsAsync() => LoadSectionAsync<IReadOnlyList<LeaderboardEntryDto>>(token =>
+    {
+        if (data.Games?.Succeeded == false)
+            return Task.FromResult(Result<IReadOnlyList<LeaderboardEntryDto>>.Failure("The ranking game could not be loaded."));
+
+        var game = data.Games?.Value?.FirstOrDefault();
+        return game is null
+            ? Task.FromResult(Result<IReadOnlyList<LeaderboardEntryDto>>.Success([]))
+            : RankingService.GetLeaderboardAsync(game.Id, 5, token);
+    }, result => data.Rankings = result, "rankings");
+
+    private async Task LoadSectionAsync<T>(
+        Func<CancellationToken, Task<Result<T>>> load, Action<Result<T>?> set, string label)
+    {
+        if (lifetime.IsCancellationRequested) return;
+
+        var token = lifetime.Token;
+        set(null);
+        StateHasChanged();
+        var failure = $"Could not load {label}.";
+
         try
         {
-            // Load sequentially because all scoped services share one EF Core DbContext in this circuit.
-            var statsResult = await DashboardService.GetPublicHomeStatsAsync();
-            var tournamentResult = await TournamentService.GetAllAsync();
-            var gameResult = await GameService.GetActiveAsync();
-            var matchResult = await DashboardService.GetPublicTournamentMatchesAsync();
-
-            if (!statsResult.Succeeded || !tournamentResult.Succeeded || !gameResult.Succeeded || !matchResult.Succeeded)
+            // Initial reads and interactive retries share the circuit's scoped DbContext.
+            await queryQueue.WaitAsync(token);
+            try
             {
-                errorMessage = statsResult.Error ?? tournamentResult.Error ?? gameResult.Error ?? matchResult.Error ?? "The home page could not be loaded.";
-                return;
+                var result = await load(token);
+                if (!token.IsCancellationRequested)
+                    set(result.Succeeded ? result : Result<T>.Failure(failure));
             }
-
-            stats = statsResult.Value ?? new();
-            games = gameResult.Value ?? [];
-            featuredTournaments = (tournamentResult.Value ?? [])
-                .Where(x => x.Status is not TournamentStatus.Draft and not TournamentStatus.Cancelled)
-                .OrderBy(x => x.Status == TournamentStatus.Live ? 0 : x.Status == TournamentStatus.RegistrationOpen ? 1 : 2)
-                .ThenBy(x => x.StartDate).Take(3).ToList();
-            featuredTournament = featuredTournaments.FirstOrDefault();
-            recentMatches = (matchResult.Value ?? []).Where(x => x.Status == MatchStatus.Completed)
-                .OrderByDescending(x => x.ScheduledAt).Take(3).ToList();
-            featuredMatch = (matchResult.Value ?? []).FirstOrDefault(x => x.Status == MatchStatus.Live) ?? recentMatches.FirstOrDefault();
-
-            var leaderboardGame = games.FirstOrDefault();
-            if (leaderboardGame is not null)
+            finally
             {
-                leaderboardGameName = leaderboardGame.Name;
-                var rankingResult = await RankingService.GetLeaderboardAsync(leaderboardGame.Id, 5);
-                if (rankingResult.Succeeded) leaders = rankingResult.Value ?? [];
+                queryQueue.Release();
             }
         }
-        finally
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            isLoading = false;
+            return;
         }
+        catch (Exception exception)
+        {
+            if (token.IsCancellationRequested) return;
+
+            Logger.LogWarning(exception, "Unable to load homepage {Section}", label);
+            set(Result<T>.Failure(failure));
+        }
+
+        if (!token.IsCancellationRequested) StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        persistence?.Dispose();
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+
+    private sealed record HomeMatches(UserMatchDto? Featured, IReadOnlyList<UserMatchDto> Recent);
+
+    private sealed class HomeData
+    {
+        public HomeData() { }
+
+        public Result<PublicHomeStatsDto>? Stats { get; set; }
+        public Result<IReadOnlyList<TournamentDto>>? Tournaments { get; set; }
+        public Result<IReadOnlyList<GameDto>>? Games { get; set; }
+        public Result<HomeMatches>? Matches { get; set; }
+        public Result<IReadOnlyList<LeaderboardEntryDto>>? Rankings { get; set; }
     }
 }

@@ -1,23 +1,26 @@
 @if (TotalPages > 1)
 {
     <nav class="public-pagination" aria-label="@AriaLabel">
-        <span>Showing @FirstItem–@LastItem of @TotalItems</span>
+        <span>@RangeText</span>
         <div>
-            <button disabled="@(CurrentPage <= 1)" @onclick="() => SelectPageAsync(CurrentPage - 1)">Previous</button>
+            <button type="button" disabled="@(CurrentPage <= 1)" @onclick="() => SelectPageAsync(CurrentPage - 1)">Previous</button>
 
             @foreach (var page in VisiblePages)
             {
-                <button class="@(page == CurrentPage ? "active" : "")"
+                <button type="button" class="@(page == CurrentPage ? "active" : "")"
+                        aria-label="@($"Page {page}")"
                         aria-current="@(page == CurrentPage ? "page" : null)"
                         @onclick="() => SelectPageAsync(page)">
                     @(page)
                 </button>
             }
 
-            <button disabled="@(CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(CurrentPage + 1)">Next</button>
+            <button type="button" disabled="@(CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(CurrentPage + 1)">Next</button>
         </div>
     </nav>
 }
+
+<span class="public-pagination-status" role="status" aria-atomic="true">@rangeAnnouncement</span>
 
 @code {
     [Parameter] public int CurrentPage { get; set; } = 1;
@@ -29,6 +32,20 @@
     private int TotalPages => PageSize <= 0 ? 0 : (int)Math.Ceiling(TotalItems / (double)PageSize);
     private int FirstItem => TotalItems == 0 ? 0 : ((CurrentPage - 1) * PageSize) + 1;
     private int LastItem => Math.Min(CurrentPage * PageSize, TotalItems);
+    private string RangeText => $"Showing {FirstItem}–{LastItem} of {TotalItems}";
+
+    private string? previousRangeText;
+    private string? rangeAnnouncement;
+
+    protected override void OnParametersSet()
+    {
+        var rangeText = TotalPages > 1 ? RangeText : null;
+        if (rangeText != previousRangeText)
+        {
+            rangeAnnouncement = previousRangeText is null ? null : rangeText;
+            previousRangeText = rangeText;
+        }
+    }
 
     // Keep the control compact on mobile while still exposing nearby pages.
     private IEnumerable<int> VisiblePages

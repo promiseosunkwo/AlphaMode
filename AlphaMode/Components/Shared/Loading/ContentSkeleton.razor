@@ -1,19 +1,43 @@
-@* Skeleton geometry mirrors the content type and prevents layout movement. *@
-<div class="skeleton-group skeleton-@Variant" role="status" aria-label="@Label" aria-busy="true">
+<div class="skeleton-group skeleton-@Variant @CssClass" aria-hidden="true">
     @for (var row = 0; row < Rows; row++)
     {
-        <div class="skeleton-item" aria-hidden="true">
-            <span class="skeleton-line skeleton-line-title"></span>
-            <span class="skeleton-line"></span>
-            @if (Variant == "table") { <span class="skeleton-line skeleton-line-short"></span> }
+        <div class="skeleton-item @ItemClass">
+            @if (ItemContent is not null)
+            {
+                @ItemContent
+            }
+            else if (Variant == "table")
+            {
+                @for (var column = 0; column < Columns; column++)
+                {
+                    <span class="skeleton-line"></span>
+                }
+            }
+            else
+            {
+                <span class="skeleton-line skeleton-line-title"></span>
+                @if (Variant != "statistic")
+                {
+                    <span class="skeleton-line"></span>
+                    <span class="skeleton-line skeleton-line-short"></span>
+                }
+            }
         </div>
     }
-    <span class="visually-hidden">@Label</span>
 </div>
+
+@if (Announce)
+{
+    <span class="visually-hidden" role="status">@Label</span>
+}
 
 @code {
     [Parameter] public string Variant { get; set; } = "card";
     [Parameter] public int Rows { get; set; } = 3;
+    [Parameter] public int Columns { get; set; } = 3;
     [Parameter] public string Label { get; set; } = "Loading content";
+    [Parameter] public string? CssClass { get; set; }
+    [Parameter] public string? ItemClass { get; set; }
+    [Parameter] public RenderFragment? ItemContent { get; set; }
+    [Parameter] public bool Announce { get; set; } = true;
 }
-

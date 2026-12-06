@@ -1,5 +1,60 @@
 @using AlphaMode.Application.Tournaments.DTOs
-<section id="tournaments" class="section dark-section"><div class="alpha-container"><div class="section-heading"><p class="eyebrow">Upcoming Events</p><h2>Join A Tournament</h2></div>
-@if (Tournaments.Count == 0) { <p>No published tournaments are available yet.</p> } else { <div class="tournament-grid">@foreach (var tournament in Tournaments.Take(3)) { <div class="tournament-card"><div class="card-top"><span>@tournament.GameName</span><span>@tournament.Status</span></div><h3>@tournament.Name</h3><p>@tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</p><div class="tournament-info"><div><span>Players</span><strong>@tournament.RegisteredPlayers / @tournament.MaxPlayers</strong></div><div><span>Entry</span><strong>@(tournament.EntryFee == 0 ? "Free" : tournament.EntryFee.ToString("N0"))</strong></div><div><span>Format</span><strong>@tournament.Format</strong></div></div><a href="/tournaments/@tournament.Slug" class="btn btn-outline w-100">View Details</a></div> }</div> }
-</div></section>
-@code { [Parameter] public IReadOnlyList<TournamentDto> Tournaments { get; set; } = []; }
+
+<section id="tournaments" class="section dark-section">
+    <div class="alpha-container">
+        <div class="section-heading"><p class="eyebrow">Upcoming Events</p><h2>Join A Tournament</h2></div>
+        <LoadingSection IsLoading="IsLoading" Label="Loading featured tournaments">
+            <Placeholder>
+                <ContentSkeleton Rows="3" CssClass="tournament-grid" ItemClass="tournament-card" Announce="false">
+                    <ItemContent>
+                        <div class="card-top"><span class="skeleton-line"></span><span class="skeleton-line"></span></div>
+                        <span class="skeleton-line skeleton-line-title"></span>
+                        <span class="skeleton-line skeleton-line-short"></span>
+                        <div class="tournament-info">
+                            <div><span class="skeleton-line"></span></div>
+                            <div><span class="skeleton-line"></span></div>
+                            <div><span class="skeleton-line"></span></div>
+                        </div>
+                        <span class="skeleton-line skeleton-action"></span>
+                    </ItemContent>
+                </ContentSkeleton>
+            </Placeholder>
+            <ChildContent>
+                @if (Error is not null)
+                {
+                    <ErrorState Message="@Error" OnRetry="OnRetry" />
+                }
+                else if (Tournaments.Count == 0)
+                {
+                    <p>No published tournaments are available yet.</p>
+                }
+                else
+                {
+                    <div class="tournament-grid">
+                        @foreach (var tournament in Tournaments.Take(3))
+                        {
+                            <div class="tournament-card">
+                                <div class="card-top"><span>@tournament.GameName</span><span>@tournament.Status</span></div>
+                                <h3>@tournament.Name</h3>
+                                <p>@tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</p>
+                                <div class="tournament-info">
+                                    <div><span>Players</span><strong>@tournament.RegisteredPlayers / @tournament.MaxPlayers</strong></div>
+                                    <div><span>Entry</span><strong>@(tournament.EntryFee == 0 ? "Free" : tournament.EntryFee.ToString("N0"))</strong></div>
+                                    <div><span>Format</span><strong>@tournament.Format</strong></div>
+                                </div>
+                                <a href="/tournaments/@tournament.Slug" class="btn btn-outline w-100">View Details</a>
+                            </div>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </LoadingSection>
+    </div>
+</section>
+
+@code {
+    [Parameter] public IReadOnlyList<TournamentDto> Tournaments { get; set; } = [];
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+}

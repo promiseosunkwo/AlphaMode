@@ -1,0 +1,18 @@
+<span class="visually-hidden" role="status">@(IsLoading ? Label : null)</span>
+<div class="@(IsLoading ? null : "loading-reveal")" aria-busy="@(IsLoading ? "true" : "false")">
+    @if (IsLoading)
+    {
+        @Placeholder
+    }
+    else
+    {
+        @ChildContent
+    }
+</div>
+
+@code {
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter, EditorRequired] public string Label { get; set; } = "Loading content";
+    [Parameter] public RenderFragment? Placeholder { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}
