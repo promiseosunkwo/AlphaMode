@@ -46,12 +46,14 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
 
     #endregion
 
-    public Task<long> GetNextFootballRatingSequenceAsync(CancellationToken cancellationToken = default)
+    public async Task<long> GetNextFootballRatingSequenceAsync(CancellationToken cancellationToken = default)
     {
         // SQL Server owns sequence generation, avoiding the race condition caused by Max + 1.
-        return Database.SqlQueryRaw<long>(
+        // Materialize first because SQL Server disallows NEXT VALUE FOR in a derived table.
+        var values = await Database.SqlQueryRaw<long>(
                 "SELECT NEXT VALUE FOR dbo.FootballRatingSequence AS [Value]")
-            .SingleAsync(cancellationToken);
+            .ToListAsync(cancellationToken);
+        return values.Single();
     }
 
     protected override void OnModelCreating(ModelBuilder builder)

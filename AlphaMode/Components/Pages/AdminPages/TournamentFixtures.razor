@@ -1282,6 +1282,9 @@ else
     private async Task HandleMatchSubmitAsync()
     {
         if (selectedMatch is null || isMatchProcessing || isForfeitProcessing || isForfeitFormOpen || !CanEnterResult(selectedMatch))
+        {
+            return;
+        }
 
         NormaliseResultRequest();
 

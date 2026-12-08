@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AlphaMode.Application\AlphaMode.Application.csproj" />
+    <ProjectReference Include="..\AlphaMode.Infastructure\AlphaMode.Infastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
