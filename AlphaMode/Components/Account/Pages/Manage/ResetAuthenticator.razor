@@ -27,7 +27,7 @@
 <div>
     <form @formname="reset-authenticator" @onsubmit="OnSubmitAsync" method="post">
         <AntiforgeryToken />
-        <button class="btn btn-danger" type="submit">Reset authenticator key</button>
+        <LoadingButton CssClass="btn btn-danger" LoadingText="Resetting authenticator...">Reset authenticator key</LoadingButton>
     </form>
 </div>
 

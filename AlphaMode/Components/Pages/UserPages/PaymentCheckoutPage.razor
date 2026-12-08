@@ -25,11 +25,7 @@
 
 @if (isLoading)
 {
-    <section class="checkout-shell">
-        <div class="checkout-card">
-            <p>Preparing your checkout...</p>
-        </div>
-    </section>
+    <PortalSkeleton Label="Loading checkout" Variant="section" Rows="1" CssClass="checkout-shell" />
 }
 else if (checkout is null)
 {

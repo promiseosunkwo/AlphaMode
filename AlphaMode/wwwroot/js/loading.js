@@ -59,7 +59,8 @@
     document.addEventListener("submit", event => {
         const form = event.target;
         if (event.defaultPrevented || !(form instanceof HTMLFormElement) || submittedForms.has(form)) return;
-        const buttons = [...form.querySelectorAll("[data-loading-submit]:enabled")];
+        // A named submitter contributes to the native POST payload and must stay enabled.
+        const buttons = [...form.querySelectorAll("[data-loading-submit]:enabled")].filter(button => !button.name);
         if (buttons.length === 0) return;
 
         submittedForms.set(form, buttons);

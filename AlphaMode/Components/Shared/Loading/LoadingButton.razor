@@ -1,8 +1,10 @@
 @* Forms receive the submitting class in loading.js, which reveals the busy label. *@
 <button type="@Type" class="@CssClass" data-loading-submit disabled="@Disabled">
-    <span class="loading-button-idle">@ChildContent</span>
-    <span class="loading-button-busy" aria-live="polite">
-        <LoadingSpinner Size="small" Announce="false" /> @LoadingText
+    <span class="loading-button-content">
+        <span class="loading-button-idle">@ChildContent</span>
+        <span class="loading-button-busy" aria-live="polite">
+            <LoadingSpinner Size="small" Announce="false" /> @LoadingText
+        </span>
     </span>
 </button>
 

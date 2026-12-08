@@ -1,0 +1,19 @@
+<LoadingSection IsLoading="true" Label="@Label">
+    <Placeholder>
+        @if (Statistics > 0)
+        {
+            <ContentSkeleton Variant="statistic" Rows="Statistics" CssClass="@StatisticsClass" Announce="false" />
+        }
+        <ContentSkeleton Variant="@Variant" Rows="Rows" Columns="Columns" CssClass="@CssClass" Announce="false" />
+    </Placeholder>
+</LoadingSection>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string Variant { get; set; } = "table";
+    [Parameter] public int Rows { get; set; } = 5;
+    [Parameter] public int Columns { get; set; } = 4;
+    [Parameter] public int Statistics { get; set; }
+    [Parameter] public string? StatisticsClass { get; set; }
+    [Parameter] public string? CssClass { get; set; }
+}

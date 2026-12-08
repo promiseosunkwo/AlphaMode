@@ -11,12 +11,15 @@
 <PageTitle>Player overview | AlphaMode</PageTitle>
 <PortalPageHeader Eyebrow="Dashboard" Title="@(dashboard?.GamerTag ?? "Player overview")" Description="Your live competitive activity, progress, and next steps in one place."><Actions><a class="portal-button primary" href="/dashboard/tournaments">Find a tournament <span>→</span></a></Actions></PortalPageHeader>
 
-@if (isLoading) { <ContentSkeleton Rows="8" /> }
+@if (isLoading)
+{
+    <PortalSkeleton Label="Loading player overview" Variant="section" Rows="2" Statistics="4" StatisticsClass="portal-stats-grid" />
+}
 else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> }
 else if (dashboard is not null)
 {
     @* Profile and performance values now come from the signed-in player's database record. *@
-    <section class="profile-hero"><div class="profile-avatar">@Initials(dashboard.GamerTag)<span></span></div><div class="profile-identity"><small>Active player</small><h2>@dashboard.DisplayName</h2><p>@($"@{dashboard.GamerTag}")</p></div><div class="level-progress"><div><span>Competitive rating</span><strong>@dashboard.EloRating.ToString("0") Elo</strong></div><small>@(dashboard.Rank.HasValue ? $"Game rank #{dashboard.Rank}" : "Complete a ranked match to place")</small></div></section>
+    <section class="profile-hero loading-reveal"><div class="profile-avatar">@Initials(dashboard.GamerTag)<span></span></div><div class="profile-identity"><small>Active player</small><h2>@dashboard.DisplayName</h2><p>@($"@{dashboard.GamerTag}")</p></div><div class="level-progress"><div><span>Competitive rating</span><strong>@dashboard.EloRating.ToString("0") Elo</strong></div><small>@(dashboard.Rank.HasValue ? $"Game rank #{dashboard.Rank}" : "Complete a ranked match to place")</small></div></section>
     <section class="portal-stats-grid" aria-label="Performance summary"><PortalStatCard Icon="◉" Label="Matches played" Value="@dashboard.MatchesPlayed.ToString()" Detail="Recorded results" /><PortalStatCard Icon="✓" Label="Wins" Value="@dashboard.Wins.ToString()" Detail="@($"{WinRate(dashboard)}% win rate")" Accent="positive" /><PortalStatCard Icon="↗" Label="Game rank" Value="@(dashboard.Rank.HasValue ? $"#{dashboard.Rank}" : "—")" Detail="Ranked matches only" Accent="primary" /><PortalStatCard Icon="◆" Label="Elo rating" Value="@dashboard.EloRating.ToString("0")" Detail="Competitive rating" /></section>
     <div class="portal-dashboard-grid">
         <section class="portal-panel span-two"><div class="portal-section-heading"><div><span>Schedule</span><h2>Upcoming matches</h2></div><a href="/dashboard/matches">View all</a></div>
@@ -31,11 +34,21 @@ else if (dashboard is not null)
         <section class="portal-panel"><div class="portal-section-heading"><div><span>Inbox</span><h2>Notifications</h2></div><a href="/dashboard/notifications">View all</a></div><div class="notification-preview">@if (!dashboard.Notifications.Any(x => !x.IsRead)) { <p>You are all caught up.</p> } else { @foreach (var item in dashboard.Notifications.Where(x => !x.IsRead).Take(3)) { <a href="/dashboard/notifications"><span></span><div><strong>@item.Title</strong><small>@item.Message</small></div></a> } }</div></section>
     </div>
 }
+else
+{
+    <EmptyState Title="No overview data yet" />
+}
 
 @code {
-    private UserDashboardDto? dashboard; private bool isLoading; private string? errorMessage;
-    protected override Task OnInitializedAsync() => LoadAsync();
-    private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var state = await AuthenticationStateProvider.GetAuthenticationStateAsync(); var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value; if (string.IsNullOrWhiteSpace(userId)) { errorMessage = "Your identity could not be loaded."; return; } var result = await DashboardService.GetUserDashboardAsync(userId); if (!result.Succeeded) { errorMessage = result.Error; return; } dashboard = result.Value; } finally { isLoading = false; } }
+    private UserDashboardDto? dashboard; private bool isLoading = true; private string? errorMessage;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+    private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var state = await AuthenticationStateProvider.GetAuthenticationStateAsync(); var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value; if (string.IsNullOrWhiteSpace(userId)) { errorMessage = "Your identity could not be loaded."; return; } var result = await DashboardService.GetUserDashboardAsync(userId); if (!result.Succeeded) { errorMessage = result.Error ?? "Your dashboard could not be loaded."; return; } dashboard = result.Value; } catch (Exception ex) { Console.WriteLine(ex); errorMessage = "Your dashboard could not be loaded."; } finally { isLoading = false; } }
     private static string Initials(string value) => string.Concat(value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => char.ToUpperInvariant(x[0])));
     private static decimal WinRate(UserDashboardDto value) => value.MatchesPlayed == 0 ? 0 : Math.Round((decimal)value.Wins / value.MatchesPlayed * 100, 1);
     private static string FormatDate(DateTime? value) => value?.ToLocalTime().ToString("dd MMM · HH:mm") ?? "Time TBC";

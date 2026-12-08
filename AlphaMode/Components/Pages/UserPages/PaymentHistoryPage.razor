@@ -23,9 +23,11 @@
 
 @if (isLoading)
 {
-    <div class="portal-empty-state">
-        Loading payments...
-    </div>
+    <PortalSkeleton Label="Loading payments" Columns="5" />
+}
+else if (loadError is not null)
+{
+    <ErrorState Message="@loadError" OnRetry="LoadPaymentsAsync" />
 }
 else if (!payments.Any())
 {
@@ -120,10 +122,21 @@ else
     private List<PlayerPaymentDto> payments = new();
 
     private bool isLoading = true;
+    private string? loadError;
 
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
+        await LoadPaymentsAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadPaymentsAsync()
+    {
+        isLoading = true;
+        loadError = null;
         try
         {
             var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
@@ -131,17 +144,25 @@ else
             var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier);
 
             if (string.IsNullOrWhiteSpace(userId))
+            {
+                loadError = "Your account could not be identified.";
                 return;
+            }
 
             var result = await PaymentService.GetPlayerPaymentsAsync(userId);
 
             if (!result.Succeeded || result.Value is null)
             {
-                Toast.Error(result.Error ?? "Unable to load payments.");
+                loadError = "Unable to load payments.";
                 return;
             }
 
             payments = result.Value.ToList();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            loadError = "Unable to load payments.";
         }
         finally
         {

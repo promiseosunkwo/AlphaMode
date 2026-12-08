@@ -13,7 +13,10 @@
     <Actions>@if (data?.Tournaments.Count > 0) { <select class="portal-select" value="@selectedTournamentId" @onchange="SelectTournament">@foreach (var item in data.Tournaments) { <option value="@item.TournamentId">@item.Name · @item.GameName</option> }</select> }</Actions>
 </PortalPageHeader>
 
-@if (isLoading) { <ContentSkeleton Rows="7" /> }
+@if (isLoading)
+{
+    <PortalSkeleton Label="Loading fixtures" Rows="5" />
+}
 else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> }
 else if (SelectedTournament is null) { <EmptyState Title="No registered tournaments" Message="Your tournament fixtures will appear after you register and fixtures are generated." /> }
 else
@@ -28,7 +31,7 @@ else
 }
 
 @code {
-    private UserFixturesDto? data; private Guid selectedTournamentId; private bool isLoading; private string? errorMessage;
+    private UserFixturesDto? data; private Guid selectedTournamentId; private bool isLoading = true; private string? errorMessage;
     private UserTournamentSummaryDto? SelectedTournament => data?.Tournaments.FirstOrDefault(x => x.TournamentId == selectedTournamentId);
     
     private IEnumerable<UserMatchDto> SelectedMatches =>
@@ -37,8 +40,14 @@ else
         .OrderBy(x => x.RoundNumber)
         .ThenBy(x => x.ScheduledAt);
 
-    protected override Task OnInitializedAsync() => LoadAsync();
-    private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var state = await AuthenticationStateProvider.GetAuthenticationStateAsync(); var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value; if (string.IsNullOrWhiteSpace(userId)) { errorMessage = "Your identity could not be loaded."; return; } var result = await DashboardService.GetUserFixturesAsync(userId); if (!result.Succeeded) { errorMessage = result.Error; return; } data = result.Value; selectedTournamentId = data?.Tournaments.FirstOrDefault()?.TournamentId ?? Guid.Empty; } finally { isLoading = false; } }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+    private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var state = await AuthenticationStateProvider.GetAuthenticationStateAsync(); var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value; if (string.IsNullOrWhiteSpace(userId)) { errorMessage = "Your identity could not be loaded."; return; } var result = await DashboardService.GetUserFixturesAsync(userId); if (!result.Succeeded) { errorMessage = result.Error ?? "Fixtures could not be loaded."; return; } data = result.Value; if (data?.Tournaments.Any(item => item.TournamentId == selectedTournamentId) != true) selectedTournamentId = data?.Tournaments.FirstOrDefault()?.TournamentId ?? Guid.Empty; } catch (Exception ex) { Console.WriteLine(ex); errorMessage = "Fixtures could not be loaded."; } finally { isLoading = false; } }
     private void SelectTournament(ChangeEventArgs args) { if (Guid.TryParse(args.Value?.ToString(), out var id)) selectedTournamentId = id; }
     private static string Score(UserMatchDto match) => match.PlayerOneScore.HasValue ? $"{match.PlayerOneScore} – {match.PlayerTwoScore}" : "vs";
     private static string Initials(string value) => string.Concat(value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => char.ToUpperInvariant(x[0])));

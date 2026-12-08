@@ -1,5 +1,6 @@
 @page "/admin/notifications"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 @layout AlphaMode.Components.Layout.AdminLayout
 @using AlphaMode.Application.Notifications.DTOs
 @using AlphaMode.Application.Notifications.Interfaces
@@ -13,11 +14,18 @@
 <PageTitle>Notifications · AlphaMode Admin</PageTitle>
 <AdminPageHeader Title="Notifications" Description="Send focused in-app updates and review recent delivery activity."><Actions><button class="adm-button primary" @onclick="Compose">✦ Compose notification</button></Actions></AdminPageHeader>
 
-@if (isLoading) { <ContentSkeleton Rows="6" /> }
-else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> }
-else
+<RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
+@if (errorMessage is not null)
 {
-    <section class="adm-panel"><div class="adm-panel-header"><div><p class="adm-eyebrow">Communication log</p><h2>Recently sent</h2></div><span class="adm-count">@broadcasts.Count</span></div>
+    <ErrorState Message="@errorMessage" OnRetry="LoadAsync" />
+}
+@if (isLoading && !hasLoadedResults)
+{
+    <PortalSkeleton Label="Loading notification history"  />
+}
+else if (hasLoadedResults)
+{
+    <section class="adm-panel loading-reveal" aria-busy="@(isLoading ? "true" : "false")"><div class="adm-panel-header"><div><p class="adm-eyebrow">Communication log</p><h2>Recently sent</h2></div><span class="adm-count">@broadcasts.Count</span></div>
         @if (broadcasts.Count == 0) { <EmptyState Title="No notifications sent" Message="Use Compose notification to send the first player update." /> }
         else { <div class="adm-notification-list">@foreach (var note in broadcasts) { <article><span class="adm-notification-icon">✦</span><div><div class="adm-notification-heading"><strong>@note.Title</strong><span>@note.SentAt.ToLocalTime().ToString("dd MMM · HH:mm")</span></div><p>@note.Message</p><small>@note.RecipientCount recipient(s) · In-app</small></div></article> }</div> }
     </section>
@@ -34,9 +42,59 @@ else
 </ChildContent></AdminModal>
 
 @code {
-    private List<NotificationBroadcastDto> broadcasts = []; private IReadOnlyList<TournamentDto> tournaments = []; private SendNotificationRequest model = new(); private bool open; private bool isLoading; private bool isSaving; private string? errorMessage;
-    protected override Task OnInitializedAsync() => LoadAsync();
-    private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var log = await NotificationService.GetRecentBroadcastsAsync(); var tournamentResult = await TournamentService.GetAllAsync(); if (!log.Succeeded || !tournamentResult.Succeeded) { errorMessage = log.Error ?? tournamentResult.Error; return; } broadcasts = log.Value?.ToList() ?? []; tournaments = tournamentResult.Value ?? []; } finally { isLoading = false; } }
+    private List<NotificationBroadcastDto> broadcasts = []; private IReadOnlyList<TournamentDto> tournaments = []; private SendNotificationRequest model = new(); private bool open; private bool isLoading = true;
+    private bool hasLoadedResults;
+    private bool isSaving;
+    private string? errorMessage;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        errorMessage = null;
+
+        try
+        {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<INotificationService>().GetRecentBroadcastsAsync();
+            if (result.Succeeded)
+            {
+                broadcasts = result.Value?.ToList() ?? [];
+                hasLoadedResults = true;
+            }
+            else
+            {
+                errorMessage = "Notification history could not be loaded.";
+            }
+
+            isLoading = false;
+            StateHasChanged();
+
+            var tournamentResult = await scope.ServiceProvider.GetRequiredService<ITournamentService>().GetAllAsync();
+            if (!tournamentResult.Succeeded)
+            {
+                errorMessage ??= "Tournament options could not be loaded.";
+                return;
+            }
+
+            tournaments = tournamentResult.Value ?? [];
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            errorMessage = hasLoadedResults ? "Unable to load tournament options." : "Notification history could not be loaded.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
     private void Compose() { model = new(); open = true; }
     private void Close() { if (!isSaving) open = false; }
     private async Task SendAsync() { if (model.Audience == NotificationAudience.TournamentParticipants && !model.TournamentId.HasValue) { Toast.Warning("Select a tournament audience."); return; } isSaving = true; var result = await NotificationService.SendAsync(model); isSaving = false; if (!result.Succeeded) { Toast.Error(result.Error ?? "Notification could not be sent."); return; } Toast.Success(result.Message ?? "Notification sent."); open = false; await LoadAsync(); }

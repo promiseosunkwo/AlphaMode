@@ -7,7 +7,7 @@
 @using AlphaMode.Application.Games.Interfaces
 @using AlphaMode.Components.Sections.UserSectionComponents
 @using Microsoft.AspNetCore.Components.Authorization
-@inject IRankingQueryService RankingService
+@inject IServiceScopeFactory ReadScopeFactory
 @inject IGameService GameService
 @inject AuthenticationStateProvider AuthenticationStateProvider
 
@@ -25,12 +25,16 @@
         </select>
     </div>
 
-    @if (isLoading) 
-    { 
-        <ContentSkeleton Variant="table" Rows="7" />
+    <RefreshStatus IsRefreshing="@(isLoading && displayedGameId == selectedGameId && displayedGameId != Guid.Empty)" />
+    @if (errorMessage is not null)
+    {
+        <ErrorState Message="@errorMessage" OnRetry="RetryAsync" />
     }
-    else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadRankingAsync" /> }
-    else
+    @if (isLoading && (displayedGameId != selectedGameId || displayedGameId == Guid.Empty))
+    {
+        <PortalSkeleton Label="Loading rankings" Rows="6" Statistics="3" StatisticsClass="portal-stats-grid" />
+    }
+    else if (errorMessage is null || (displayedGameId == selectedGameId && displayedGameId != Guid.Empty))
     {
         @if (summary is not null)
         {
@@ -69,34 +73,103 @@
     private Guid selectedGameId;
     private string? currentUserId;
     private string? errorMessage;
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool gamesLoaded;
+    private Guid displayedGameId;
+    private readonly AlphaMode.Services.ReadVersion rankingVersion = new();
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
-        currentUserId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-        var gameResult = await GameService.GetActiveAsync();
-        if (!gameResult.Succeeded) { errorMessage = gameResult.Error; return; }
-        games = gameResult.Value ?? [];
-        selectedGameId = games.FirstOrDefault()?.Id ?? Guid.Empty;
-        await LoadRankingAsync();
+        if (!firstRender) return;
+
+        await LoadGamesAsync();
+        StateHasChanged();
     }
 
-    private async Task ChangeGameAsync(ChangeEventArgs args)
+    private Task RetryAsync() => gamesLoaded ? LoadRankingAsync() : LoadGamesAsync();
+
+    private async Task LoadGamesAsync()
     {
-        if (Guid.TryParse(args.Value?.ToString(), out var gameId)) { selectedGameId = gameId; await LoadRankingAsync(); }
+        isLoading = true;
+        errorMessage = null;
+        try
+        {
+            var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            currentUserId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var result = await GameService.GetActiveAsync();
+            if (!result.Succeeded)
+            {
+                errorMessage = "Games could not be loaded.";
+                return;
+            }
+
+            games = result.Value ?? [];
+            gamesLoaded = true;
+            selectedGameId = games.FirstOrDefault()?.Id ?? Guid.Empty;
+            StateHasChanged();
+            await LoadRankingAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            errorMessage = "Games could not be loaded.";
+        }
+        finally
+        {
+            if (!gamesLoaded) isLoading = false;
+        }
+    }
+
+    private Task ChangeGameAsync(ChangeEventArgs args)
+    {
+        if (!Guid.TryParse(args.Value?.ToString(), out var id) || selectedGameId == id || !games.Any(game => game.Id == id))
+            return Task.CompletedTask;
+
+        selectedGameId = id;
+        return LoadRankingAsync();
     }
 
     private async Task LoadRankingAsync()
     {
-        if (selectedGameId == Guid.Empty) { leaderboard = []; summary = null; return; }
-        isLoading = true; errorMessage = null;
-        try {
-            var boardResult = await RankingService.GetLeaderboardAsync(selectedGameId);
-            var summaryResult = await RankingService.GetPlayerSummaryAsync(currentUserId ?? string.Empty, selectedGameId);
-            if (!boardResult.Succeeded || !summaryResult.Succeeded) { errorMessage = boardResult.Error ?? summaryResult.Error ?? "Rankings could not be loaded."; return; }
-            leaderboard = boardResult.Value ?? []; summary = summaryResult.Value;
-        } finally { isLoading = false; }
+        var gameId = selectedGameId;
+        if (gameId == Guid.Empty)
+        {
+            isLoading = false;
+            return;
+        }
+
+        var request = rankingVersion.Begin();
+        isLoading = true;
+        errorMessage = null;
+        try
+        {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
+            var boardResult = await reader.GetLeaderboardAsync(gameId);
+            if (!rankingVersion.IsCurrent(request)) return;
+
+            var summaryResult = await reader.GetPlayerSummaryAsync(currentUserId ?? string.Empty, gameId);
+            if (!rankingVersion.IsCurrent(request)) return;
+
+            if (!boardResult.Succeeded || !summaryResult.Succeeded)
+            {
+                errorMessage = "Rankings could not be loaded.";
+                return;
+            }
+
+            leaderboard = boardResult.Value ?? [];
+            summary = summaryResult.Value;
+            displayedGameId = gameId;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            if (rankingVersion.IsCurrent(request)) errorMessage = "Rankings could not be loaded.";
+        }
+        finally
+        {
+            if (rankingVersion.IsCurrent(request)) isLoading = false;
+        }
     }
 
     private static string FormatChange(decimal? value) => !value.HasValue ? "—" : value.Value >= 0 ? $"+{value:0.##}" : $"{value:0.##}";

@@ -29,7 +29,7 @@
                 <label for="phone-number" class="form-label">Phone number</label>
                 <ValidationMessage For="() => Input.PhoneNumber" class="text-danger" />
             </div>
-            <button type="submit" class="w-100 btn btn-lg btn-primary">Save</button>
+            <LoadingButton CssClass="w-100 btn btn-lg btn-primary" LoadingText="Saving...">Save</LoadingButton>
         </EditForm>
     </div>
 </div>

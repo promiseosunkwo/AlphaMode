@@ -1,5 +1,6 @@
 @page "/admin/players"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Components.Sections.AdminSectionComponents.Models
 @using Microsoft.AspNetCore.Components.Forms
@@ -113,13 +114,14 @@
        LOADING
        ===================================================== *@
 
-    @if (isLoading)
+    <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" Label="Refreshing players..." />
+    @if (loadError is not null)
     {
-        <div class="adm-empty-state">
-
-            Loading players...
-
-        </div>
+        <ErrorState Message="@loadError" OnRetry="LoadPlayersAsync" />
+    }
+    @if (isLoading && !hasLoadedResults)
+    {
+        <PortalSkeleton Label="Loading players" Rows="6" Columns="6" />
     }
 
 
@@ -127,7 +129,7 @@
        EMPTY STATE
        ===================================================== *@
 
-    else if (pagedResult.Items.Count == 0)
+    else if (hasLoadedResults && pagedResult.Items.Count == 0)
     {
         <div class="adm-empty-state">
 
@@ -161,9 +163,9 @@
        PLAYERS TABLE
        ===================================================== *@
 
-    else
+    else if (hasLoadedResults)
     {
-        <div class="adm-table-wrap">
+        <div class="adm-table-wrap loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
             <table class="adm-table player-table">
 
@@ -952,7 +954,10 @@
     // PAGE STATE
     // =====================================================
 
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
+    private readonly AlphaMode.Services.ReadVersion resultsVersion = new();
 
 
     // =====================================================
@@ -1050,9 +1055,12 @@
     // INITIALIZATION
     // =====================================================
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         await LoadPlayersAsync();
+        StateHasChanged();
     }
 
 
@@ -1062,36 +1070,35 @@
 
     private async Task LoadPlayersAsync()
     {
+        var request = resultsVersion.Begin();
         isLoading = true;
+        loadError = null;
 
         try
         {
-            var result = await PlayerService.GetPagedAsync(currentPage, pageSize, query, statusFilter);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IPlayerService>();
+            var result = await reader.GetPagedAsync(currentPage, pageSize, query, statusFilter);
+            if (!resultsVersion.IsCurrent(request)) return;
 
             if (!result.Succeeded || result.Value is null)
             {
-                pagedResult = new PagedResult<PlayerDto>();
-
-                Toast.Error(result.Error ?? "Unable to load players.");
-
+                loadError = "Unable to load players.";
                 return;
             }
 
             pagedResult = result.Value;
-
             currentPage = pagedResult.Page;
+            hasLoadedResults = true;
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error loading players: {ex}");
-
-            pagedResult = new PagedResult<PlayerDto>();
-
-            Toast.Error("Something went wrong while loading players.");
+            Console.WriteLine(ex);
+            if (resultsVersion.IsCurrent(request)) loadError = "Unable to load players.";
         }
         finally
         {
-            isLoading = false;
+            if (resultsVersion.IsCurrent(request)) isLoading = false;
         }
     }
 
@@ -1111,6 +1118,7 @@
         currentPage = 1;
 
 
+        resultsVersion.Begin();
         var version =
             ++searchVersion;
 

@@ -2,6 +2,7 @@
 
 @layout AlphaMode.Components.Layout.UserLayout
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using System.Security.Claims
 @using AlphaMode.Application.TournamentFixtures.DTOs
@@ -33,11 +34,15 @@
 <BackNavigation Href="/dashboard/my-tournaments" Label="My tournaments" />
 
 
-@if (isLoading)
+<RefreshStatus IsRefreshing="@(isLoading && tournament is not null)" />
+@if (tournament is not null && errorMessage is not null)
 {
-    <div class="portal-empty-state">
-        Loading tournament...
-    </div>
+    <ErrorState Message="@(errorMessage ?? "The tournament could not be loaded.")" OnRetry="LoadTournamentAsync" />
+}
+@if (isLoading && tournament is null)
+{
+    <PortalPageHeader Title="Tournament details" />
+    <PortalSkeleton Label="Loading tournament details" Variant="section" Rows="2" Statistics="4" StatisticsClass="portal-stats-grid" />
 }
 else if (tournament is null)
 {
@@ -45,9 +50,7 @@ else if (tournament is null)
 
         <h2>Tournament unavailable</h2>
 
-        <p>
-            @errorMessage
-        </p>
+        <ErrorState Message="@(errorMessage ?? "The tournament could not be loaded.")" OnRetry="LoadTournamentAsync" />
 
         <button type="button" class="portal-button primary"
                 @onclick="BackToMyTournaments">
@@ -620,13 +623,16 @@ else
                 </div>
 
 
-                @if (isFixturesLoading)
+                <RefreshStatus IsRefreshing="@(isFixturesLoading && fixtures is not null)" />
+                @if (fixturesError is not null && fixtures is not null)
                 {
-                    <div class="portal-empty-state">
-                        Loading fixtures...
-                    </div>
+                    <ErrorState Message="@fixturesError" OnRetry="LoadFixturesAsync" />
                 }
-                else if (!string.IsNullOrWhiteSpace(fixturesError))
+                @if (isFixturesLoading && fixtures is null)
+                {
+                    <PortalSkeleton Label="Loading fixtures" Variant="bracket" Rows="3" />
+                }
+                else if (fixtures is null && !string.IsNullOrWhiteSpace(fixturesError))
                 {
                     <div class="portal-empty-state">
 
@@ -876,13 +882,11 @@ else
 
                     </div>
                 }
-                else if (isStandingsLoading)
+                else if (isStandingsLoading && standings is null)
                 {
-                    <div class="portal-empty-state">
-                        Loading standings...
-                    </div>
+                    <PortalSkeleton Label="Loading standings" Rows="5" Columns="6" />
                 }
-                else if (!string.IsNullOrWhiteSpace(standingsError))
+                else if (standings is null && !string.IsNullOrWhiteSpace(standingsError))
                 {
                     <div class="portal-empty-state">
 
@@ -1022,9 +1026,14 @@ else
 
     private string? currentUserId;
 
-    private string errorMessage = "The tournament could not be loaded.";
+    private string? errorMessage;
 
     private bool isLoading = true;
+    private bool interactiveReady;
+    private Guid? loadedTournamentId;
+    private readonly AlphaMode.Services.ReadVersion detailsVersion = new();
+    private readonly AlphaMode.Services.ReadVersion fixturesVersion = new();
+    private readonly AlphaMode.Services.ReadVersion standingsVersion = new();
 
     private bool isCheckingIn; //player checking in
 
@@ -1060,11 +1069,37 @@ else
     // LIFECYCLE
     // =====================================================
 
-    protected override async Task OnParametersSetAsync()
+    protected override Task OnParametersSetAsync()
     {
-        await LoadCurrentUserAsync();
+        if (loadedTournamentId == TournamentId) return Task.CompletedTask;
 
+        loadedTournamentId = TournamentId;
+        fixturesVersion.Begin();
+        standingsVersion.Begin();
+        fixtures = null;
+        standings = null;
+        fixturesLoaded = false;
+        standingsLoaded = false;
+        isFixturesLoading = false;
+        isStandingsLoading = false;
+        fixturesError = null;
+        standingsError = null;
+        tournament = null;
+        registrationAvailability = null;
+        selectedTab = CompetitionTab.Overview;
+        isLoading = true;
+        errorMessage = null;
+        return interactiveReady ? LoadTournamentAsync() : Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadCurrentUserAsync();
+        interactiveReady = true;
         await LoadTournamentAsync();
+        StateHasChanged();
     }
 
 
@@ -1096,14 +1131,19 @@ else
         }
 
         isLoading = true;
+        errorMessage = null;
 
+        var request = detailsVersion.Begin();
+        var tournamentId = TournamentId;
         try
         {
-            var result = await RegistrationService.GetPlayerTournamentDetailsAsync(TournamentId, currentUserId);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = await reader.GetPlayerTournamentDetailsAsync(tournamentId, currentUserId);
+            if (!detailsVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             if (!result.Succeeded || result.Value is null)
             {
-                tournament = null;
 
                 errorMessage = result.Error ?? "Tournament could not be loaded.";
 
@@ -1112,19 +1152,18 @@ else
 
             tournament = result.Value;
 
-            await LoadRegistrationAvailabilityAsync();
+            await LoadRegistrationAvailabilityAsync(scope.ServiceProvider.GetRequiredService<ITournamentPlayerRegistrationService>(), request, tournamentId);
         }
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            tournament = null;
+            if (!detailsVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             errorMessage = "Something went wrong while loading the tournament.";
         }
         finally
         {
-            isLoading = false;
+            if (detailsVersion.IsCurrent(request) && TournamentId == tournamentId) isLoading = false;
         }
     }
 
@@ -1193,13 +1232,17 @@ else
         isStandingsLoading = true;
         standingsError = null;
 
+        var request = standingsVersion.Begin();
+        var tournamentId = TournamentId;
         try
         {
-            var result = await LeagueStandingsService.GetAsync(TournamentId);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentStandingsQueryService>();
+            var result = await reader.GetAsync(tournamentId);
+            if (!standingsVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             if (!result.Succeeded || result.Value is null)
             {
-                standings = null;
 
                 standingsError =
                     result.Error ??
@@ -1214,20 +1257,19 @@ else
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            standings = null;
+            if (!standingsVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             standingsError =
                 "Something went wrong while loading the standings.";
         }
         finally
         {
-            isStandingsLoading = false;
+            if (standingsVersion.IsCurrent(request) && TournamentId == tournamentId) isStandingsLoading = false;
         }
     }
 
 
-    private async Task LoadRegistrationAvailabilityAsync()
+    private async Task LoadRegistrationAvailabilityAsync(ITournamentPlayerRegistrationService reader, int request, Guid tournamentId)
     {
         registrationAvailability = null;
 
@@ -1237,8 +1279,8 @@ else
             return;
         }
 
-        var result = await PlayerRegistrationService
-                .GetAvailabilityByRegistrationAsync(tournament.RegistrationId, currentUserId);
+        var result = await reader.GetAvailabilityByRegistrationAsync(tournament.RegistrationId, currentUserId);
+        if (!detailsVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
         if (!result.Succeeded || result.Value is null)
         {
@@ -1260,13 +1302,17 @@ else
         isFixturesLoading = true;
         fixturesError = null;
 
+        var request = fixturesVersion.Begin();
+        var tournamentId = TournamentId;
         try
         {
-            var result = await FixtureService.GetAsync(TournamentId);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentFixtureService>();
+            var result = await reader.GetAsync(tournamentId);
+            if (!fixturesVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             if (!result.Succeeded || result.Value is null)
             {
-                fixtures = null;
 
                 fixturesError = result.Error ?? "Tournament fixtures could not be loaded.";
 
@@ -1279,14 +1325,13 @@ else
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            fixtures = null;
+            if (!fixturesVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             fixturesError = "Something went wrong while loading the fixtures.";
         }
         finally
         {
-            isFixturesLoading = false;
+            if (fixturesVersion.IsCurrent(request) && TournamentId == tournamentId) isFixturesLoading = false;
         }
     }
 

@@ -24,6 +24,7 @@ builder.Services.AddCascadingAuthenticationState();
 // Keeps tournament registration UI state scoped to the signed-in user session.
 builder.Services.AddScoped<UserTournamentRegistrationState>();
 builder.Services.AddScoped<ToastService>();
+builder.Services.AddScoped<UserNotificationCount>();
 
 // Identity UI helpers (Blazor template)
 builder.Services.AddScoped<IdentityUserAccessor>();

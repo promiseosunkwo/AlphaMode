@@ -2,6 +2,7 @@
 
 @layout AlphaMode.Components.Layout.AdminLayout
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs
@@ -25,11 +26,15 @@
 
 <BackNavigation Href="/admin/tournaments" Label="Back to tournaments" Theme="light" />
 
-@if (isLoading)
+<RefreshStatus IsRefreshing="@(isLoading && pageData is not null)" />
+@if (pageData is not null && errorMessage is not null)
 {
-    <div class="adm-empty-state">
-        Loading tournament participants...
-    </div>
+    <ErrorState Message="@(errorMessage ?? "Tournament could not be loaded.")" OnRetry="LoadAsync" />
+}
+@if (isLoading && pageData is null)
+{
+    <AdminPageHeader Title="Tournament participants" />
+    <PortalSkeleton Label="Loading tournament participants" Rows="6" Columns="6" />
 }
 else if (pageData is null)
 {
@@ -37,7 +42,7 @@ else if (pageData is null)
 
         <h3>Tournament unavailable</h3>
 
-        <p>@errorMessage</p>
+        <ErrorState Message="@(errorMessage ?? "Tournament could not be loaded.")" OnRetry="LoadAsync" />
 
         <button type="button" class="adm-button secondary" @onclick="BackToTournaments">
             Back to tournaments
@@ -585,8 +590,11 @@ else
     private AdminTournamentRegisteredParticipantsDto? pageData;
 
     private bool isLoading = true;
+    private bool interactiveReady;
+    private Guid? loadedTournamentId;
+    private readonly AlphaMode.Services.ReadVersion readVersion = new();
 
-    private string errorMessage = "Tournament could not be loaded.";
+    private string? errorMessage;
 
 
     // =====================================================
@@ -682,9 +690,26 @@ else
     // LIFECYCLE
     // =====================================================
 
-    protected override async Task OnParametersSetAsync()
+    protected override Task OnParametersSetAsync()
     {
+        if (loadedTournamentId == TournamentId) return Task.CompletedTask;
+
+        loadedTournamentId = TournamentId;
+        pageData = null;
+        errorMessage = null;
+        isLoading = true;
+        isConfirmOpen = false;
+        isDisqualifyOpen = false;
+        return interactiveReady ? LoadAsync() : Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        interactiveReady = true;
         await LoadAsync();
+        StateHasChanged();
     }
 
 
@@ -694,15 +719,20 @@ else
 
     private async Task LoadAsync()
     {
+        var request = readVersion.Begin();
+        var tournamentId = TournamentId;
         isLoading = true;
+        errorMessage = null;
 
         try
         {
-            var result = await RegistrationService.GetAdminTournamentParticipantsAsync(TournamentId);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = await reader.GetAdminTournamentParticipantsAsync(tournamentId);
+            if (!readVersion.IsCurrent(request)) return;
 
             if (!result.Succeeded || result.Value is null)
             {
-                pageData = null;
 
                 errorMessage = result.Error ?? "Tournament could not be loaded.";
 
@@ -714,14 +744,13 @@ else
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            pageData = null;
+            if (!readVersion.IsCurrent(request)) return;
 
             errorMessage = "Something went wrong while loading participants.";
         }
         finally
         {
-            isLoading = false;
+            if (readVersion.IsCurrent(request)) isLoading = false;
         }
     }
 

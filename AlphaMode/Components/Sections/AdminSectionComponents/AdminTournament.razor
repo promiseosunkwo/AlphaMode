@@ -1,4 +1,5 @@
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.Games.DTOs
@@ -79,13 +80,16 @@
     </div>
 
 
-    @if ( isLoading)
+    <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
+    @if (loadError is not null)
     {
-        <div class="adm-empty-state">
-            Loading tournaments...
-        </div>
+        <ErrorState Message="@loadError" OnRetry="LoadPageAsync" />
     }
-    else if (!FilteredTournaments.Any())
+    @if (isLoading && !hasLoadedResults)
+    {
+        <PortalSkeleton Label="Loading tournaments" Rows="6" Columns="6" />
+    }
+    else if (hasLoadedResults && !FilteredTournaments.Any())
     {
         <div class="adm-empty-state">
 
@@ -101,9 +105,9 @@
 
         </div>
     }
-    else
+    else if (hasLoadedResults)
     {
-        <div class="adm-table-wrap">
+        <div class="adm-table-wrap loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
             <table class="adm-table">
 
@@ -587,7 +591,9 @@
     // PAGE STATE
     // =======================================================
 
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
 
     private bool showModal;
 
@@ -659,41 +665,47 @@
     // INITIALIZATION
     // =======================================================
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         await LoadPageAsync();
+        StateHasChanged();
     }
 
 
     private async Task LoadPageAsync()
     {
         isLoading = true;
+        loadError = null;
 
         try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentService>();
             // Load tournaments first
-            var tournamentResult = await TournamentService.GetAllAsync();
+            var tournamentResult = await reader.GetAllAsync();
 
             if (!tournamentResult.Succeeded)
             {
-                tournaments = [];
 
-                Toast.Error(tournamentResult.Error ?? "Unable to load tournaments.");
+                loadError = "Unable to load tournaments.";
             }
             else
             {
+                hasLoadedResults = true;
                 tournaments = tournamentResult.Value ?? [];
             }
 
 
             // Then load active games
-            var gameResult = await GameService.GetActiveAsync();
+            var gameResult = await scope.ServiceProvider.GetRequiredService<IGameService>().GetActiveAsync();
 
             if (!gameResult.Succeeded)
             {
                 activeGames = [];
 
-                Toast.Error(gameResult.Error ?? "Unable to load games.");
+                loadError = "Unable to load tournaments.";
             }
             else
             {
@@ -702,14 +714,12 @@
         }
         catch (Exception)
         {
-            tournaments = [];
             activeGames = [];
 
             // Console.WriteLine(
             //     $"Error loading tournament page: {ex}");
 
-            Toast.Error(
-                "Something went wrong while loading tournament data.");
+            loadError = "Unable to load tournaments.";
         }
         finally
         {

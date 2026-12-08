@@ -1,5 +1,6 @@
 ﻿@page "/admin/payments"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.Payments.DTOs
@@ -38,6 +39,17 @@
    SUMMARY
    ========================================================= *@
 
+<LoadingSection IsLoading="summaryLoading && !summaryLoaded" Label="Loading payment totals">
+    <Placeholder>
+        <ContentSkeleton Variant="statistic" Rows="4" CssClass="payment-summary-grid" ItemClass="payment-summary-card" Announce="false" />
+    </Placeholder>
+    <ChildContent>
+        @if (summaryError is not null)
+        {
+            <ErrorState Message="@summaryError" OnRetry="LoadSummaryAsync" />
+        }
+        @if (summaryLoaded)
+        {
 <section class="payment-summary-grid">
 
     <article class="payment-summary-card revenue">
@@ -124,6 +136,9 @@
     </article>
 
 </section>
+        }
+    </ChildContent>
+</LoadingSection>
 
 
 <section class="adm-panel">
@@ -196,13 +211,16 @@
        TABLE
        ===================================================== *@
 
-    @if (isLoading)
+    <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" Label="Refreshing payments..." />
+    @if (loadError is not null)
     {
-        <div class="adm-empty-state">
-            Loading payments...
-        </div>
+        <ErrorState Message="@loadError" OnRetry="LoadPaymentsAsync" />
     }
-    else if (pagedResult.Items.Count == 0)
+    @if (isLoading && !hasLoadedResults)
+    {
+        <PortalSkeleton Label="Loading payments" Rows="6" Columns="7" />
+    }
+    else if (hasLoadedResults && pagedResult.Items.Count == 0)
     {
         <div class="adm-empty-state">
 
@@ -215,9 +233,9 @@
 
         </div>
     }
-    else
+    else if (hasLoadedResults)
     {
-        <div class="adm-table-wrap">
+        <div class="adm-table-wrap loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
             <table class="adm-table payment-table">
 
@@ -355,7 +373,7 @@
 
                     <td class="adm-row-actions payment-actions">
 
-                        <button type="button" @onclick="() => OpenDetailsAsync(payment.Id)">View</button>
+                        <button type="button" disabled="@(loadingPaymentId == payment.Id)" @onclick="() => OpenDetailsAsync(payment.Id)">@(loadingPaymentId == payment.Id ? "Loading..." : "View")</button>
 
 
                         @if (payment.Status == PaymentStatus.Pending)
@@ -761,7 +779,10 @@
 
     // STATE
 
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
+    private readonly AlphaMode.Services.ReadVersion resultsVersion = new();
 
     private bool isProcessing;
 
@@ -769,6 +790,8 @@
     // DETAILS
 
     private bool showDetailsModal;
+    private Guid? loadingPaymentId;
+    private readonly AlphaMode.Services.ReadVersion paymentDetailVersion = new();
 
     private PaymentDetailsDto? selectedDetails;
 
@@ -795,13 +818,16 @@
     // INIT
     // =====================================================
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         // Sequential intentionally: scoped DbContext.
 
         await LoadSummaryAsync();
-
+        StateHasChanged();
         await LoadPaymentsAsync();
+        StateHasChanged();
     }
 
 
@@ -809,63 +835,71 @@
     // LOAD
     // =====================================================
 
+    private bool summaryLoading = true;
+    private bool summaryLoaded;
+    private string? summaryError;
+
     private async Task LoadSummaryAsync()
     {
-        var result =
-            await PaymentService.GetSummaryAsync();
-
-        if (result.Succeeded &&
-            result.Value is not null)
+        summaryLoading = true;
+        summaryError = null;
+        try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+            var result = await reader.GetSummaryAsync();
+            if (!result.Succeeded || result.Value is null)
+            {
+                summaryError = "Payment totals could not be loaded.";
+                return;
+            }
+
             summary = result.Value;
+            summaryLoaded = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            summaryError = "Payment totals could not be loaded.";
+        }
+        finally
+        {
+            summaryLoading = false;
         }
     }
 
 
     private async Task LoadPaymentsAsync()
     {
+        var request = resultsVersion.Begin();
         isLoading = true;
+        loadError = null;
 
         try
         {
-            var result =
-                await PaymentService.GetPagedAsync(
-                    currentPage,
-                    pageSize,
-                    search,
-                    statusFilter,
-                    typeFilter,
-                    methodFilter);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+            var result = await reader.GetPagedAsync(currentPage, pageSize, search, statusFilter, typeFilter, methodFilter);
+            if (!resultsVersion.IsCurrent(request)) return;
 
-            if (!result.Succeeded ||
-                result.Value is null)
+            if (!result.Succeeded || result.Value is null)
             {
-                pagedResult = new();
-
-                Toast.Error(
-                    result.Error ??
-                    "Unable to load payments.");
-
+                loadError = "Unable to load payments.";
                 return;
             }
 
             pagedResult = result.Value;
-
-            currentPage =
-                pagedResult.Page;
+            currentPage = pagedResult.Page;
+            hasLoadedResults = true;
         }
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            pagedResult = new();
-
-            Toast.Error(
-                "Something went wrong while loading payments.");
+            if (resultsVersion.IsCurrent(request)) loadError = "Unable to load payments.";
         }
         finally
         {
-            isLoading = false;
+            if (resultsVersion.IsCurrent(request)) isLoading = false;
         }
     }
 
@@ -890,6 +924,7 @@
 
         currentPage = 1;
 
+        resultsVersion.Begin();
         var version =
             ++searchVersion;
 
@@ -1036,24 +1071,33 @@
 
     private async Task OpenDetailsAsync(Guid id)
     {
-        var result =
-            await PaymentService.GetByIdAsync(id);
-
-        if (!result.Succeeded ||
-            result.Value is null)
+        var request = paymentDetailVersion.Begin();
+        loadingPaymentId = id;
+        try
         {
-            Toast.Warning(
-                result.Error ??
-                "Unable to load payment.");
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+            var result = await reader.GetByIdAsync(id);
+            if (!paymentDetailVersion.IsCurrent(request)) return;
 
-            return;
+            if (!result.Succeeded || result.Value is null)
+            {
+                Toast.Warning(result.Error ?? "Unable to load payment.");
+                return;
+            }
+
+            selectedDetails = result.Value;
+            showDetailsModal = true;
         }
-
-        selectedDetails =
-            result.Value;
-
-        showDetailsModal =
-            true;
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            if (paymentDetailVersion.IsCurrent(request)) Toast.Warning("Unable to load payment.");
+        }
+        finally
+        {
+            if (paymentDetailVersion.IsCurrent(request)) loadingPaymentId = null;
+        }
     }
 
 

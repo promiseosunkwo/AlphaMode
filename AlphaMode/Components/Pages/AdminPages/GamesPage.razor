@@ -1,5 +1,6 @@
 @page "/admin/games"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using Microsoft.AspNetCore.Components.Forms
 @using AlphaMode.Application.Games.DTOs
@@ -55,13 +56,16 @@
     </div>
 
 
-    @if (isLoading)
+    <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
+    @if (loadError is not null)
     {
-        <div class="adm-empty-state">
-            Loading games...
-        </div>
+        <ErrorState Message="@loadError" OnRetry="LoadGamesAsync" />
     }
-    else if (!FilteredGames.Any())
+    @if (isLoading && !hasLoadedResults)
+    {
+        <PortalSkeleton Label="Loading games" Variant="card" Rows="4" CssClass="adm-card-grid" />
+    }
+    else if (hasLoadedResults && !FilteredGames.Any())
     {
         <div class="adm-empty-state">
 
@@ -76,9 +80,9 @@
 
         </div>
     }
-    else
+    else if (hasLoadedResults)
     {
-        <div class="adm-card-grid">
+        <div class="adm-card-grid loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
             @foreach (var game in FilteredGames)
             {
@@ -361,7 +365,9 @@
     // PAGE STATE
     // =======================================================
 
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
 
     private bool showModal;
 
@@ -412,9 +418,12 @@
     // INITIALIZATION
     // =======================================================
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         await LoadGamesAsync();
+        StateHasChanged();
     }
 
 
@@ -425,37 +434,36 @@
     private async Task LoadGamesAsync()
     {
         isLoading = true;
+        loadError = null;
 
         try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IGameService>();
             var result =
-                await GameService.GetAllAsync();
+                await reader.GetAllAsync();
 
 
             if (!result.Succeeded)
             {
-                games = [];
 
-                Toast.Error(
-                    result.Error
-                    ?? "Unable to load games.");
+                loadError = "Unable to load games.";
 
                 return;
             }
 
 
+            hasLoadedResults = true;
             games =
                 result.Value ?? [];
         }
         catch (Exception ex)
         {
-            games = [];
 
             Console.WriteLine(
                 $"Error loading games: {ex}");
 
-            Toast.Error(
-                "Something went wrong while loading games.");
+            loadError = "Unable to load games.";
         }
         finally
         {

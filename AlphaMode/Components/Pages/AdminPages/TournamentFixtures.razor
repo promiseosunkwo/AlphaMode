@@ -2,6 +2,7 @@
 
 @layout AlphaMode.Components.Layout.AdminLayout
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Application.TournamentFixtures.DTOs
 @using AlphaMode.Application.TournamentFixtures.Interfaces
@@ -29,11 +30,15 @@
 
 <BackNavigation Href="/admin/tournaments" Label="Back to tournaments" Theme="light" />
 
-@if (isLoading)
+<RefreshStatus IsRefreshing="@(isLoading && fixture is not null)" />
+@if (fixture is not null && errorMessage is not null)
 {
-    <div class="adm-empty-state">
-        Loading fixtures...
-    </div>
+    <ErrorState Message="@(errorMessage ?? "Fixtures could not be loaded.")" OnRetry="LoadAsync" />
+}
+@if (isLoading && fixture is null)
+{
+    <AdminPageHeader Title="Tournament fixtures" />
+    <PortalSkeleton Label="Loading tournament fixtures" Variant="bracket" Rows="3" />
 }
 else if (fixture is null)
 {
@@ -41,7 +46,7 @@ else if (fixture is null)
 
         <h3>Fixtures unavailable</h3>
 
-        <p>@errorMessage</p>
+        <ErrorState Message="@(errorMessage ?? "Fixtures could not be loaded.")" OnRetry="LoadAsync" />
 
         <button type="button"
                 class="adm-button secondary"
@@ -234,8 +239,8 @@ else
 
                                     @if (fixture.FixturesGenerated && match.MatchId.HasValue && !match.IsBye)
                                     {
-                                        <button type="button" class="adm-button secondary fixture-manage-button" @onclick="() => OpenManageMatchAsync(match.MatchId.Value)">
-                                            Manage
+                                        <button type="button" class="adm-button secondary fixture-manage-button" disabled="@(loadingMatchId == match.MatchId)" @onclick="() => OpenManageMatchAsync(match.MatchId.Value)">
+                                            @(loadingMatchId == match.MatchId ? "Loading..." : "Manage")
                                         </button>
                                     }
 
@@ -813,6 +818,8 @@ else
     private bool isManageMatchOpen;
 
     private bool isMatchProcessing;
+    private Guid? loadingMatchId;
+    private readonly AlphaMode.Services.ReadVersion matchReadVersion = new();
 
     private ScheduleMatchRequest scheduleRequest = new();
 
@@ -826,12 +833,15 @@ else
     private TournamentFixtureDto? fixture;
 
     private bool isLoading = true;
+    private bool interactiveReady;
+    private Guid? loadedTournamentId;
+    private readonly AlphaMode.Services.ReadVersion readVersion = new();
 
     private bool isGenerating;
 
     private bool isGenerateConfirmationOpen;
 
-    private string errorMessage = "Fixtures could not be loaded.";
+    private string? errorMessage;
 
 
     // Update match score
@@ -861,24 +871,49 @@ else
     private bool isForfeitProcessing;
     //end match forfieture area
 
-    protected override async Task OnParametersSetAsync()
+    protected override Task OnParametersSetAsync()
     {
+        if (loadedTournamentId == TournamentId) return Task.CompletedTask;
+
+        loadedTournamentId = TournamentId;
+        fixture = null;
+        matchReadVersion.Begin();
+        loadingMatchId = null;
+        errorMessage = null;
+        isLoading = true;
+        isManageMatchOpen = false;
+        isCorrectionModalOpen = false;
+        isGenerateConfirmationOpen = false;
+        return interactiveReady ? LoadAsync() : Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        interactiveReady = true;
         await LoadAsync();
+        StateHasChanged();
     }
 
 
     private async Task LoadAsync()
     {
+        var request = readVersion.Begin();
+        var tournamentId = TournamentId;
         isLoading = true;
+        errorMessage = null;
 
         try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentFixtureService>();
             // First check whether fixtures already exist.
-            var existing = await FixtureService.GetAsync(TournamentId);
+            var existing = await reader.GetAsync(tournamentId);
+            if (!readVersion.IsCurrent(request)) return;
 
             if (!existing.Succeeded || existing.Value is null)
             {
-                fixture = null;
 
                 errorMessage = existing.Error ??"Tournament could not be loaded.";
 
@@ -893,7 +928,8 @@ else
             }
 
             // Nothing generated yet, so show preview.
-            var preview = await FixtureService.PreviewAsync(TournamentId);
+            var preview = await reader.PreviewAsync(tournamentId);
+            if (!readVersion.IsCurrent(request)) return;
 
             if (!preview.Succeeded || preview.Value is null)
             {
@@ -911,14 +947,13 @@ else
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            fixture = null;
+            if (!readVersion.IsCurrent(request)) return;
 
             errorMessage = "Something went wrong while loading fixtures.";
         }
         finally
         {
-            isLoading = false;
+            if (readVersion.IsCurrent(request)) isLoading = false;
         }
     }
 
@@ -1100,9 +1135,14 @@ else
         if (isMatchProcessing)
             return;
 
+        var request = matchReadVersion.Begin();
+        loadingMatchId = matchId;
         try
         {
-            var result = await MatchService.GetByIdAsync(matchId);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentMatchService>();
+            var result = await reader.GetByIdAsync(matchId);
+            if (!matchReadVersion.IsCurrent(request)) return;
 
             if (!result.Succeeded || result.Value is null)
             {
@@ -1139,9 +1179,14 @@ else
         catch (Exception ex)
         {
             Console.WriteLine(ex);
+            if (!matchReadVersion.IsCurrent(request)) return;
 
             Toast.Error(
                 "Something went wrong while loading the match.");
+        }
+        finally
+        {
+            if (matchReadVersion.IsCurrent(request)) loadingMatchId = null;
         }
     }
 

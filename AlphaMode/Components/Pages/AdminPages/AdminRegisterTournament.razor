@@ -1,5 +1,6 @@
 ﻿@page "/admin/registrations"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Components.Sections.AdminSectionComponents.Models
 @using Microsoft.AspNetCore.Components.Forms
@@ -112,12 +113,21 @@
        LOADING
        ===================================================== *@
 
-    @if (isLoading)
+    @if (tournamentOptionsError is not null)
     {
-        <div class="adm-empty-state">Loading registrations...</div>
+        <ErrorState Message="@tournamentOptionsError" OnRetry="LoadTournamentOptionsAsync" />
+    }
+    <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" Label="Refreshing registrations..." />
+    @if (loadError is not null)
+    {
+        <ErrorState Message="@loadError" OnRetry="LoadRegistrationsAsync" />
+    }
+    @if (isLoading && !hasLoadedResults)
+    {
+        <PortalSkeleton Label="Loading registrations" Rows="6" Columns="6" />
     }
 
-    else if (pagedResult.Items.Count == 0)
+    else if (hasLoadedResults && pagedResult.Items.Count == 0)
     {
         <div class="adm-empty-state">
 
@@ -139,9 +149,9 @@
         </div>
     }
 
-    else
+    else if (hasLoadedResults)
     {
-        <div class="adm-table-wrap">
+        <div class="adm-table-wrap loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
             <table class="adm-table registration-table">
 
@@ -693,7 +703,10 @@
 
     // STATE
 
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
+    private readonly AlphaMode.Services.ReadVersion resultsVersion = new();
 
     private bool isProcessing;
 
@@ -731,14 +744,17 @@
     // INITIALIZE
     // =====================================================
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         // Sequential intentionally because scoped DbContext
         // must not execute concurrent EF operations.
 
         await LoadTournamentOptionsAsync();
 
         await LoadRegistrationsAsync();
+        StateHasChanged();
     }
 
 
@@ -746,18 +762,25 @@
     // LOAD TOURNAMENTS
     // =====================================================
 
+    private string? tournamentOptionsError;
+
     private async Task LoadTournamentOptionsAsync()
     {
-        var result =
-            await RegistrationService
-                .GetTournamentOptionsAsync();
-
-
-        if (result.Succeeded &&
-            result.Value is not null)
+        tournamentOptionsError = null;
+        try
         {
-            tournaments =
-                result.Value;
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = await reader.GetTournamentOptionsAsync();
+            if (result.Succeeded && result.Value is not null)
+                tournaments = result.Value;
+            else
+                tournamentOptionsError = "Tournament filters could not be loaded.";
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            tournamentOptionsError = "Tournament filters could not be loaded.";
         }
     }
 
@@ -768,51 +791,35 @@
 
     private async Task LoadRegistrationsAsync()
     {
+        var request = resultsVersion.Begin();
         isLoading = true;
-
+        loadError = null;
 
         try
         {
-            var result =
-                await RegistrationService.GetPagedAsync(
-                    currentPage,
-                    pageSize,
-                    search,
-                    tournamentId,
-                    statusFilter);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = await reader.GetPagedAsync(currentPage, pageSize, search, tournamentId, statusFilter);
+            if (!resultsVersion.IsCurrent(request)) return;
 
-
-            if (!result.Succeeded ||
-                result.Value is null)
+            if (!result.Succeeded || result.Value is null)
             {
-                pagedResult = new();
-
-                Toast.Error(
-                    result.Error ??
-                    "Unable to load registrations.");
-
+                loadError = "Unable to load registrations.";
                 return;
             }
 
-
-            pagedResult =
-                result.Value;
-
-            currentPage =
-                pagedResult.Page;
+            pagedResult = result.Value;
+            currentPage = pagedResult.Page;
+            hasLoadedResults = true;
         }
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-
-            pagedResult = new();
-
-            Toast.Error(
-                "Something went wrong while loading registrations.");
+            if (resultsVersion.IsCurrent(request)) loadError = "Unable to load registrations.";
         }
         finally
         {
-            isLoading = false;
+            if (resultsVersion.IsCurrent(request)) isLoading = false;
         }
     }
 
@@ -830,6 +837,7 @@
 
         currentPage = 1;
 
+        resultsVersion.Begin();
         var version =
             ++searchVersion;
 

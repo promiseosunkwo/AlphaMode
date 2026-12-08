@@ -1,5 +1,6 @@
 @page "/admin/matches"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 @using AlphaMode.Application.FriendlyMatches.DTOs
 @using AlphaMode.Application.FriendlyMatches.Interfaces
 @using AlphaMode.Application.FriendlyMatches.Requests
@@ -21,7 +22,7 @@
 <PageTitle>Friendlies · AlphaMode Admin</PageTitle>
 @* This page used to edit an in-memory demo list. It now manages persistent, explicitly unranked matches. *@
 <AdminPageHeader Title="Friendly & exhibition matches" Description="Schedule standalone matches and record results without changing Elo or tournament standings.">
-    <Actions><button class="adm-button primary" @onclick="OpenCreate">＋ Schedule friendly</button></Actions>
+    <Actions><button class="adm-button primary" disabled="@(!optionsReady)" @onclick="OpenCreate">＋ Schedule friendly</button></Actions>
 </AdminPageHeader>
 
 <div class="adm-segmented">
@@ -29,12 +30,19 @@
     { <button class="@(filter == value ? "active" : null)" @onclick="() => filter = value">@value</button> }
 </div>
 
-@if (isLoading) { <ContentSkeleton Rows="6" /> }
-else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> }
-else if (!FilteredMatches.Any()) { <EmptyState Title="No friendly matches" Message="Schedule an unranked match between two active players." /> }
-else
+<RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
+@if (errorMessage is not null)
 {
-    <section class="adm-panel"><div class="adm-table-wrap"><table class="adm-table">
+    <ErrorState Message="@errorMessage" OnRetry="LoadAsync" />
+}
+@if (isLoading && !hasLoadedResults)
+{
+    <PortalSkeleton Label="Loading matches" Columns="6" />
+}
+else if (hasLoadedResults && !FilteredMatches.Any()) { <EmptyState Title="No friendly matches" Message="Schedule an unranked match between two active players." /> }
+else if (hasLoadedResults)
+{
+    <section class="adm-panel loading-reveal" aria-busy="@(isLoading ? "true" : "false")"><div class="adm-table-wrap"><table class="adm-table">
         <thead><tr><th>Players</th><th>Game</th><th>Type</th><th>Scheduled</th><th>Result</th><th>Status</th><th></th></tr></thead>
         <tbody>@foreach (var match in FilteredMatches) {
             <tr>
@@ -87,23 +95,64 @@ else
     private FriendlyMatchDto? selectedMatch;
     private string filter = "All";
     private string? errorMessage;
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private bool optionsReady;
     private bool isSaving;
     private bool showCreate;
     private bool showResult;
     private IEnumerable<FriendlyMatchDto> FilteredMatches => matches.Where(x => filter == "All" || x.Status.ToString() == filter);
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
     private async Task LoadAsync()
     {
-        isLoading = true; errorMessage = null;
-        try {
-            var matchResult = await FriendlyMatchService.GetAllAsync();
-            var gameResult = await GameService.GetActiveAsync();
-            var playerResult = await PlayerService.GetPagedAsync(pageSize: 200, isActive: true);
-            if (!matchResult.Succeeded || !gameResult.Succeeded || !playerResult.Succeeded) { errorMessage = matchResult.Error ?? gameResult.Error ?? playerResult.Error ?? "The friendly-match workspace could not be loaded."; return; }
-            matches = matchResult.Value ?? []; games = gameResult.Value ?? []; players = playerResult.Value?.Items ?? [];
-        } finally { isLoading = false; }
+        isLoading = true;
+        errorMessage = null;
+
+        try
+        {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IFriendlyMatchService>().GetAllAsync();
+            if (result.Succeeded)
+            {
+                matches = result.Value ?? [];
+                hasLoadedResults = true;
+            }
+            else
+            {
+                errorMessage = "Matches could not be loaded.";
+            }
+
+            isLoading = false;
+            StateHasChanged();
+
+            var gameResult = await scope.ServiceProvider.GetRequiredService<IGameService>().GetActiveAsync();
+            var playerResult = await scope.ServiceProvider.GetRequiredService<IPlayerService>().GetPagedAsync(pageSize: 200, isActive: true);
+            if (!gameResult.Succeeded || !playerResult.Succeeded)
+            {
+                errorMessage ??= "Game and player options could not be loaded.";
+                return;
+            }
+
+            games = gameResult.Value ?? [];
+            players = playerResult.Value?.Items ?? [];
+            optionsReady = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            errorMessage = hasLoadedResults ? "Unable to load game and player options." : "Matches could not be loaded.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
     }
 
     private void OpenCreate() { createModel = NewCreateModel(); showCreate = true; }

@@ -18,12 +18,15 @@
     { <button class="@(filter == value ? "active" : null)" @onclick="() => filter = value">@value @if(value == "All"){<span>@matches.Count</span>}</button> }
 </div>
 
-@if (isLoading) { <ContentSkeleton Rows="5" /> }
+@if (isLoading)
+{
+    <PortalSkeleton Label="Loading matches" Variant="card" Rows="3" CssClass="match-card-grid three" />
+}
 else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> }
 else if (!FilteredMatches.Any()) { <EmptyState Title="No matches yet" Message="Tournament and friendly matches will appear here after fixtures are generated or scheduled." /> }
 else
 {
-    <section class="match-card-grid three">
+    <section class="match-card-grid three loading-reveal">
         @foreach (var match in FilteredMatches)
         {
             <article class="portal-match-card">
@@ -39,7 +42,7 @@ else
     private IReadOnlyList<UserMatchDto> matches = [];
     private string filter = "All";
     private string? errorMessage;
-    private bool isLoading;
+    private bool isLoading = true;
 
     private IEnumerable<UserMatchDto> FilteredMatches => filter switch
     {
@@ -48,7 +51,13 @@ else
         _ => matches
     };
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
 
     private async Task LoadAsync()
     {
@@ -60,7 +69,7 @@ else
             var result = await DashboardService.GetUserMatchesAsync(userId);
             if (!result.Succeeded) { errorMessage = result.Error ?? "Your matches could not be loaded."; return; }
             matches = result.Value ?? [];
-        } finally { isLoading = false; }
+        } catch (Exception ex) { Console.WriteLine(ex); errorMessage = "Your matches could not be loaded."; } finally { isLoading = false; }
     }
 
     private static string FormatScore(UserMatchDto match) => match.PlayerOneScore.HasValue ? $"{match.PlayerOneScore} – {match.PlayerTwoScore}" : "VS";

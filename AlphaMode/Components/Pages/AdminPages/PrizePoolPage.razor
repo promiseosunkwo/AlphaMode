@@ -1,5 +1,6 @@
 ﻿@page "/admin/prize-pools"
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Components.Sections.AdminSectionComponents.Models
 @using Microsoft.AspNetCore.Components.Forms
@@ -91,13 +92,14 @@
        LOADING
        ===================================================== *@
 
-    @if (isLoading)
+    <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
+    @if (loadError is not null)
     {
-        <div class="adm-empty-state">
-
-            Loading prize pools...
-
-        </div>
+        <ErrorState Message="@loadError" OnRetry="LoadPageAsync" />
+    }
+    @if (isLoading && !hasLoadedResults)
+    {
+        <PortalSkeleton Label="Loading prize pools" Variant="card" Rows="3" />
     }
 
 
@@ -105,7 +107,7 @@
        EMPTY STATE
        ===================================================== *@
 
-    else if (!FilteredPrizePools.Any())
+    else if (hasLoadedResults && !FilteredPrizePools.Any())
     {
         <div class="adm-empty-state">
 
@@ -130,7 +132,7 @@
        PRIZE POOL CARDS
        ===================================================== *@
 
-    else
+    else if (hasLoadedResults)
     {
         <div class="adm-card-grid">
 
@@ -552,7 +554,9 @@
     // PAGE STATE
     // =====================================================
 
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
 
     private bool showModal;
 
@@ -638,9 +642,12 @@
     // INITIALIZATION
     // =====================================================
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         await LoadPageAsync();
+        StateHasChanged();
     }
 
 
@@ -651,28 +658,29 @@
     private async Task LoadPageAsync()
     {
         isLoading = true;
+        loadError = null;
 
 
         try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IPrizePoolService>();
             // ---------------------------------------------
             // Prize pools
             // ---------------------------------------------
 
             var prizePoolResult =
-                await PrizePoolService.GetAllAsync();
+                await reader.GetAllAsync();
 
 
             if (!prizePoolResult.Succeeded)
             {
-                prizePools = [];
 
-                Toast.Error(
-                    prizePoolResult.Error
-                    ?? "Unable to load prize pools.");
+                loadError = "Unable to load prize pools.";
             }
             else
             {
+                hasLoadedResults = true;
                 prizePools =
                     prizePoolResult.Value ?? [];
             }
@@ -683,16 +691,13 @@
             // ---------------------------------------------
 
             var tournamentResult =
-                await TournamentService.GetAllAsync();
+                await scope.ServiceProvider.GetRequiredService<ITournamentService>().GetAllAsync();
 
 
             if (!tournamentResult.Succeeded)
             {
-                tournaments = [];
 
-                Toast.Error(
-                    tournamentResult.Error
-                    ?? "Unable to load tournaments.");
+                loadError = "Unable to load tournament options.";
             }
             else
             {
@@ -706,13 +711,7 @@
                 $"Error loading prize pool page: {ex}");
 
 
-            prizePools = [];
-
-            tournaments = [];
-
-
-            Toast.Error(
-                "Something went wrong while loading prize pools.");
+            loadError = "Unable to load prize pools.";
         }
         finally
         {

@@ -1,6 +1,7 @@
 @page "/dashboard/my-tournaments"
 @layout AlphaMode.Components.Layout.UserLayout
 @rendermode InteractiveServer
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using System.Security.Claims
 @using AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs
@@ -59,13 +60,16 @@
 </div>
 
 
-@if (isLoading)
+<RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
+@if (loadError is not null)
 {
-    <div class="portal-empty-state">
-        Loading your tournaments...
-    </div>
+    <ErrorState Message="@loadError" OnRetry="LoadTournamentsAsync" />
 }
-else if (!FilteredTournaments.Any())
+@if (isLoading && !hasLoadedResults)
+{
+    <PortalSkeleton Label="Loading your tournaments" Variant="card" Rows="3" CssClass="my-tournament-grid" />
+}
+else if (hasLoadedResults && !FilteredTournaments.Any())
 {
     <div class="portal-empty-state">
 
@@ -86,9 +90,9 @@ else if (!FilteredTournaments.Any())
 
     </div>
 }
-else
+else if (hasLoadedResults)
 {
-    <section class="my-tournament-grid">
+    <section class="my-tournament-grid loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
         @foreach (var tournament in FilteredTournaments)
         {
@@ -343,6 +347,8 @@ else
     private List<MyTournamentDto> tournaments = new();
 
     private bool isLoading = true;
+    private bool hasLoadedResults;
+    private string? loadError;
 
     private Guid? checkingInRegistrationId;
 
@@ -351,11 +357,14 @@ else
     private TournamentFilter selectedFilter = TournamentFilter.All;
 
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender) return;
+
         await LoadCurrentUserAsync();
 
         await LoadTournamentsAsync();
+        StateHasChanged();
     }
 
 
@@ -383,8 +392,7 @@ else
     {
         if (string.IsNullOrWhiteSpace(currentUserId))
         {
-            Toast.Error(
-                "Your account could not be identified.");
+            loadError = "Your account could not be identified.";
 
             isLoading = false;
 
@@ -392,26 +400,26 @@ else
         }
 
         isLoading = true;
+        loadError = null;
 
         try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
             var result =
-                await RegistrationService
-                    .GetMyTournamentsAsync(
+                await reader.GetMyTournamentsAsync(
                         currentUserId);
 
             if (!result.Succeeded ||
                 result.Value is null)
             {
-                tournaments.Clear();
 
-                Toast.Error(
-                    result.Error ??
-                    "Unable to load your tournaments.");
+                loadError = "Unable to load your tournaments.";
 
                 return;
             }
 
+            hasLoadedResults = true;
             tournaments =
                 result.Value.ToList();
         }
@@ -419,10 +427,8 @@ else
         {
             Console.WriteLine(ex);
 
-            tournaments.Clear();
 
-            Toast.Error(
-                "Something went wrong while loading your tournaments.");
+            loadError = "Unable to load your tournaments.";
         }
         finally
         {

@@ -24,7 +24,7 @@ function createPage() {
         classList = { add() {}, remove() {} };
         setAttribute() {}
         removeAttribute() {}
-        querySelectorAll() { return this.buttons ?? []; }
+        querySelectorAll() { return (this.buttons ?? []).filter(button => !button.disabled); }
     }
 
     runInNewContext(script, {
@@ -74,9 +74,9 @@ function createPage() {
         enhancedLoad: () => blazorEvents.get("enhancedload")(),
         pageShow: () => browserEvents.get("pageshow")(),
         popState: () => browserEvents.get("popstate")(),
-        submit(buttons) {
+        submit(buttons, defaultPrevented = false) {
             const form = Object.assign(new HTMLFormElement(), { buttons });
-            documentEvents.get("submit")({ target: form });
+            documentEvents.get("submit")({ target: form, defaultPrevented });
         }
     };
 }
@@ -140,4 +140,18 @@ test("native navigation resets on pageshow and marked forms only set local busy 
     page.pageShow();
     assert.equal(page.state().active, false);
     assert.equal(button.disabled, false);
+});
+
+test("canceled forms, named submitters, and initially disabled controls are left alone", () => {
+    const page = createPage();
+    const canceled = { disabled: false };
+    const named = { name: "provider", disabled: false };
+    const disabled = { disabled: true };
+    page.submit([canceled], true);
+    page.submit([named, disabled]);
+    page.pageShow();
+    assert.equal(canceled.disabled, false);
+    assert.equal(named.disabled, false);
+    assert.equal(disabled.disabled, true);
+    assert.equal(page.state().active, false);
 });

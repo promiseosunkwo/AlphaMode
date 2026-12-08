@@ -25,7 +25,7 @@
                 @* The logout endpoint used to require ReturnUrl while this form omitted it, causing
                    form-binding errors. An explicit local destination makes sign-out predictable. *@
                 <input type="hidden" name="ReturnUrl" value="/" />
-                <button type="submit">Sign out</button>
+                <LoadingButton LoadingText="Signing out..." CssClass="">Sign out</LoadingButton>
             </form>
         </div>
     </aside>

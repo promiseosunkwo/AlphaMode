@@ -1,0 +1,12 @@
+<div class="refresh-status" role="status">
+    @if (IsRefreshing)
+    {
+        <LoadingSpinner Announce="false" Size="small" />
+        <span>@Label</span>
+    }
+</div>
+
+@code {
+    [Parameter] public bool IsRefreshing { get; set; }
+    [Parameter] public string Label { get; set; } = "Refreshing results…";
+}
