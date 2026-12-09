@@ -5,6 +5,7 @@
 @inject IServiceScopeFactory ReadScopeFactory
 
 @using System.Security.Claims
+@using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.TournamentFixtures.DTOs
 @using AlphaMode.Application.TournamentRegistrations.DTOs
 @using AlphaMode.Application.TournamentRegistrations.Interfaces
@@ -98,7 +99,9 @@ else
                         <span>•</span>
 
                         <span>
-                            @tournament.RegisteredPlayers/@tournament.MaxPlayers
+                            @(tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers
+                                ? $"{tournament.RegisteredPlayers} registered · unlimited"
+                                : $"{tournament.RegisteredPlayers}/{tournament.MaxPlayers}")
                             players
                         </span>
 
@@ -168,6 +171,10 @@ else
 
         @if (selectedTab == CompetitionTab.Overview)
             {
+                @if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                {
+                    <QualificationFacts PlayerView="true" />
+                }
                 <div class="competition-overview">
 
                     <div class="competition-main-column">
@@ -293,7 +300,7 @@ else
 
                                     <div>
                                         <strong>You're registered</strong>
-                                        <p>@GetCheckInMessage()</p>
+                                        @CheckInDetails
                                     </div>
 
                                 </div>
@@ -306,8 +313,9 @@ else
                                         <strong>You're checked in ✓</strong>
 
                                         <p>
-                                            You're ready to compete. Fixtures will
-                                            appear here when they are available.
+                                            @(tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers
+                                                ? "Your check-in counts toward the qualification roster."
+                                                : "You're ready to compete. Fixtures will appear here when they are available.")
                                         </p>
                                     </div>
 
@@ -441,16 +449,22 @@ else
 
                     <div class="competition-player-summary">
 
-                        <strong>
-                            @tournament.RegisteredPlayers /
-                            @tournament.MaxPlayers
-                        </strong>
-
-                        <span>confirmed players</span>
-
-                        <progress value="@tournament.RegisteredPlayers"
-                                  max="@tournament.MaxPlayers">
-                        </progress>
+                        @if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                        {
+                            <p class="qualification-registration">
+                                <span><strong>@tournament.RegisteredPlayers</strong> confirmed players</span>
+                                <span>Unlimited registration</span>
+                            </p>
+                            <p class="qualification-places">@tournament.FinalistCount championship places</p>
+                            @CheckInDetails
+                            <QualificationPanel TournamentId="TournamentId" Personal="true" />
+                        }
+                        else
+                        {
+                            <strong>@tournament.RegisteredPlayers / @tournament.MaxPlayers</strong>
+                            <span>confirmed players</span>
+                            <progress value="@tournament.RegisteredPlayers" max="@tournament.MaxPlayers"></progress>
+                        }
 
                         <div class="competition-checkin-count">
                             <span>Checked in</span>
@@ -513,13 +527,18 @@ else
                         </div>
 
                         <span class="competition-count">
-                            @tournament.Participants.Count players
+                            @(tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers
+                                ? $"{tournament.RegisteredPlayers} confirmed" : $"{tournament.Participants.Count} players")
                         </span>
 
                     </div>
 
 
-                    @if (!tournament.Participants.Any())
+                    @if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                    {
+                        <p>Qualification progress will appear after the roster is locked and fixtures become available.</p>
+                    }
+                    else if (!tournament.Participants.Any())
                     {
                         <div class="portal-empty-state">
                             No confirmed players yet.
@@ -616,13 +635,17 @@ else
                     @if (fixtures is not null && fixtures.FixturesGenerated)
                     {
                         <span class="competition-count">
-                            @fixtures.Rounds.Sum(x => x.Matches.Count) matches
+                            @fixtures.MatchCount matches
                         </span>
                     }
 
                 </div>
 
 
+                @if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                {
+                    <QualificationPanel TournamentId="TournamentId" Personal="true" />
+                }
                 <RefreshStatus IsRefreshing="@(isFixturesLoading && fixtures is not null)" />
                 @if (fixturesError is not null && fixtures is not null)
                 {
@@ -648,7 +671,7 @@ else
 
                     </div>
                 }
-                else if (fixtures is null || !fixtures.FixturesGenerated || !fixtures.Rounds.Any())
+                else if (fixtures is null || !fixtures.FixturesGenerated)
                 {
                     <div class="competition-feature-empty">
 
@@ -676,6 +699,12 @@ else
                         <SingleEliminationBracket Fixtures="@fixtures" />
                     }
                     else{
+                        <FixturePagination Fixture="fixtures" PageSize="fixturePageSize" Round="fixtureRound" IsBusy="isFixturesLoading"
+                                           PageChanged="ChangeFixturePageAsync" PageSizeChanged="ChangeFixturePageSizeAsync" RoundChanged="ChangeFixtureRoundAsync" />
+                        @if (fixtures.Rounds.Count == 0)
+                        {
+                            <EmptyState Title="No matches in this matchweek" />
+                        }
                         <div class="competition-fixture-rounds">
 
                         @foreach (var round in fixtures.Rounds)
@@ -1058,6 +1087,9 @@ else
 
     //Fixtures Tab
     private TournamentFixtureDto? fixtures;
+    private int fixturePage = 1;
+    private int fixturePageSize = MatchPaging.DefaultPageSize;
+    private int? fixtureRound;
 
     private bool isFixturesLoading;
 
@@ -1077,6 +1109,8 @@ else
         fixturesVersion.Begin();
         standingsVersion.Begin();
         fixtures = null;
+        fixturePage = 1;
+        fixtureRound = null;
         standings = null;
         fixturesLoaded = false;
         standingsLoaded = false;
@@ -1196,7 +1230,9 @@ else
 
         try
         {
-            var result = await PlayerRegistrationService.PlayerCheckInAsync(tournament.RegistrationId, currentUserId);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var registrationService = scope.ServiceProvider.GetRequiredService<ITournamentPlayerRegistrationService>();
+            var result = await registrationService.PlayerCheckInAsync(tournament.RegistrationId, currentUserId);
 
             if (!result.Succeeded)
             {
@@ -1294,6 +1330,27 @@ else
 
 
     //Load Fixtures Tab onclik
+    private Task ChangeFixturePageAsync(int value)
+    {
+        if (isFixturesLoading) return Task.CompletedTask;
+        fixturePage = value;
+        return LoadFixturesAsync();
+    }
+
+    private Task ChangeFixturePageSizeAsync(int value)
+    {
+        if (isFixturesLoading) return Task.CompletedTask;
+        fixturePageSize = value;
+        return ChangeFixturePageAsync(1);
+    }
+
+    private Task ChangeFixtureRoundAsync(int? value)
+    {
+        if (isFixturesLoading) return Task.CompletedTask;
+        fixtureRound = value;
+        return ChangeFixturePageAsync(1);
+    }
+
     private async Task LoadFixturesAsync()
     {
         if (TournamentId == Guid.Empty)
@@ -1308,7 +1365,9 @@ else
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<ITournamentFixtureService>();
-            var result = await reader.GetAsync(tournamentId);
+            var result = tournament?.Format == TournamentFormat.SingleElimination
+                ? await reader.GetAsync(tournamentId)
+                : await reader.GetPageAsync(tournamentId, fixturePage, fixturePageSize, fixtureRound);
             if (!fixturesVersion.IsCurrent(request) || TournamentId != tournamentId) return;
 
             if (!result.Succeeded || result.Value is null)
@@ -1320,6 +1379,7 @@ else
             }
 
             fixtures = result.Value;
+            fixturePage = fixtures.Page;
             fixturesLoaded = true;
         }
         catch (Exception ex)
@@ -1358,8 +1418,9 @@ else
 
         try
         {
-            var result = await PlayerRegistrationService
-                .PlayerWithdrawAsync(
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var registrationService = scope.ServiceProvider.GetRequiredService<ITournamentPlayerRegistrationService>();
+            var result = await registrationService.PlayerWithdrawAsync(
                     tournament.RegistrationId,
                     currentUserId);
 
@@ -1599,6 +1660,32 @@ else
         return "30 min before start";
     }
 
+
+    private RenderFragment CheckInDetails => @<text>
+        @if (tournament is { EntryMode: TournamentEntryMode.TournamentWithQualifiers })
+        {
+            @if (tournament.QualificationEnabled)
+            {
+                <p class="qualification-check-in">
+                    <span>Mandatory check-in</span>
+                    @if (tournament.CheckInOpensUtc is DateTime opens && tournament.CheckInClosesUtc is DateTime closes)
+                    {
+                        <span class="qualification-check-in-window">
+                            @($"{opens:dd MMM HH:mm} – {closes:dd MMM HH:mm} UTC")
+                        </span>
+                    }
+                </p>
+            }
+            else
+            {
+                <p>Tournament qualification is unavailable.</p>
+            }
+        }
+        else
+        {
+            <p>@GetCheckInMessage()</p>
+        }
+    </text>;
 
     private string GetCheckInMessage()
     {

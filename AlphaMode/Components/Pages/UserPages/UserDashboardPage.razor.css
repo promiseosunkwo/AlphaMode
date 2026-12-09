@@ -1,0 +1,44 @@
+.dashboard-schedule { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.schedule-match {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    padding: clamp(.85rem, 2vw, 1.2rem);
+    border: 1px solid var(--portal-border);
+    border-radius: .9rem;
+    background: var(--portal-panel-soft);
+}
+.schedule-match header, .schedule-match footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .45rem .75rem;
+    color: var(--portal-muted);
+    font-size: .8rem;
+    overflow-wrap: anywhere;
+}
+.schedule-match .portal-status { max-width: 100%; }
+.schedule-match footer { padding-top: .75rem; border-top: 1px solid var(--portal-border); }
+.schedule-match footer b { color: #d9dbe2; }
+.schedule-opponents {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: clamp(.35rem, 2vw, .9rem);
+    padding-block: .45rem;
+    text-align: center;
+}
+.schedule-opponents strong { font-size: clamp(.95rem, 2vw, 1.1rem); line-height: 1.35; overflow-wrap: anywhere; }
+.schedule-opponents span {
+    display: grid;
+    place-items: center;
+    inline-size: 2rem;
+    block-size: 2rem;
+    border: 1px solid var(--portal-border);
+    border-radius: 50%;
+    color: #c6ccd9;
+    font-size: .68rem;
+    font-weight: 700;
+}

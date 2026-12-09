@@ -1,0 +1,31 @@
+@using AlphaMode.Application.TournamentFixtures.DTOs
+@using AlphaMode.Domain.Enums
+
+@if (Fixture.Format == TournamentFormat.League && (Fixture.Matchweeks.Count > 1 || Round.HasValue))
+{
+    <label class="fixture-matchweek">
+        <span>Matchweek</span>
+        <select value="@Round" disabled="@IsBusy" @onchange="ChangeRoundAsync">
+            <option value="">All matchweeks</option>
+            @foreach (var round in Fixture.Matchweeks)
+            {
+                <option value="@round">Matchweek @round</option>
+            }
+        </select>
+    </label>
+}
+<Pagination CurrentPage="Fixture.Page" CurrentPageChanged="PageChanged" PageSize="PageSize"
+            PageSizeChanged="PageSizeChanged" TotalItems="Fixture.MatchCount" IsBusy="IsBusy" AriaLabel="Tournament fixture pages" />
+
+@code {
+    [Parameter, EditorRequired] public TournamentFixtureDto Fixture { get; set; } = default!;
+    [Parameter] public int PageSize { get; set; }
+    [Parameter] public int? Round { get; set; }
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<int> PageChanged { get; set; }
+    [Parameter] public EventCallback<int> PageSizeChanged { get; set; }
+    [Parameter] public EventCallback<int?> RoundChanged { get; set; }
+
+    private Task ChangeRoundAsync(ChangeEventArgs args) => RoundChanged.InvokeAsync(
+        int.TryParse(args.Value?.ToString(), out var round) && Fixture.Matchweeks.Contains(round) ? round : null);
+}

@@ -1,4 +1,4 @@
-﻿
+
 using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs;
@@ -20,6 +20,10 @@ public class AdminTournamentReadinessDto
     public DateTime EndDate { get; set; }
 
     public int MaxPlayers { get; set; }
+        public TournamentEntryMode EntryMode { get; set; }
+        public DateTime? CheckInOpensUtc { get; set; }
+        public DateTime? CheckInClosesUtc { get; set; }
+        public bool QualificationEnabled { get; set; }
 
     public int TotalRegistrations { get; set; }
 
@@ -41,7 +45,11 @@ public class AdminTournamentReadinessDto
 
     public int ActiveReservations => PendingPayment + Registered + CheckedIn;
 
-    public int EligiblePlayers => CheckedIn;
+    public int EligibleCheckIns { get; set; }
+    public int EligiblePlayers => EntryMode == TournamentEntryMode.DirectEntry ? CheckedIn : EligibleCheckIns;
+    public int? FinalistCount { get; set; }
+    public DateTime? RosterLockedAtUtc { get; set; }
+    public int RosterCount { get; set; }
 
     public int AwaitingCheckIn => Registered;
 

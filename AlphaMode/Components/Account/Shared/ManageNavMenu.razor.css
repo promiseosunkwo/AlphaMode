@@ -1,0 +1,5 @@
+.account-nav { display: grid; gap: .3rem; }
+.account-nav ::deep a { display: block; padding: .65rem .75rem; border-radius: .5rem; color: #d3d9e3; text-decoration: none; }
+.account-nav ::deep a.active, .account-nav ::deep a:hover { background: #38251f; color: #ffa77e; }
+.account-nav ::deep a:focus-visible { outline: 2px solid #ff9a6b; outline-offset: 2px; }
+@media (max-width: 720px) { .account-nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); } }

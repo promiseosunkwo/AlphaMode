@@ -1,0 +1,16 @@
+<div class="qualifier-facts @(PlayerView ? "qualifier-facts-player" : null)">
+    <article>
+        <span>ENTRY</span>
+        <h3>Open Entry</h3>
+        <p>No registration limit. Check in to compete.</p>
+    </article>
+    <article>
+        <span>FORMAT</span>
+        <h3>Knockout</h3>
+        <p>Advance through qualifying rounds to reach the championship.</p>
+    </article>
+</div>
+
+@code {
+    [Parameter] public bool PlayerView { get; set; }
+}

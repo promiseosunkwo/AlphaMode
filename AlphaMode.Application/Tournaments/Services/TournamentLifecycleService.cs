@@ -1,6 +1,7 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Tournaments.Interfaces;
+using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Domain.Entities;
 using AlphaMode.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -14,18 +15,35 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
     private readonly ITournamentReadinessService _readinessService;
 
 
-    public TournamentLifecycleService( IApplicationDbContext context, ITournamentReadinessService readinessService)
+    private readonly QualificationOptions _qualification;
+    private readonly ITournamentRegistrationLock _registrationLock;
+
+    public TournamentLifecycleService(IApplicationDbContext context, ITournamentReadinessService readinessService,
+        QualificationOptions qualification, ITournamentRegistrationLock registrationLock)
     {
         _context = context;
         _readinessService = readinessService;
+        _qualification = qualification;
+        _registrationLock = registrationLock;
     }
 
     public async Task<Result> PublishAsync(Guid tournamentId, CancellationToken cancellationToken = default)
+    {
+        var qualifying = await IsQualifyingAsync(tournamentId, cancellationToken);
+        return qualifying
+            ? await _registrationLock.ExecuteAsync(tournamentId, token => PublishInternalAsync(tournamentId, token), cancellationToken)
+            : await PublishInternalAsync(tournamentId, cancellationToken);
+    }
+
+    private async Task<Result> PublishInternalAsync(Guid tournamentId, CancellationToken cancellationToken)
     {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
         if (tournament is null)
             return Result.Failure("Tournament could not be found.");
+
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers && !_qualification.Enabled)
+            return Result.Failure("Tournament qualification is unavailable.");
 
         if (tournament.Status != TournamentStatus.Draft)
             return Result.Failure(
@@ -68,6 +86,8 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> StartAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (await IsQualifyingAsync(tournamentId, cancellationToken))
+            return Result.Failure("Qualifying tournaments cannot use the direct-entry start workflow.");
         var syncResult = await SynchroniseStatusAsync(tournamentId, cancellationToken);
 
         if (!syncResult.Succeeded)
@@ -184,6 +204,8 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> CompleteAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (await IsQualifyingAsync(tournamentId, cancellationToken))
+            return Result.Failure("Qualifying tournaments cannot use the direct-entry completion workflow.");
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
         if (tournament is null)
@@ -215,6 +237,14 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> CancelAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        var qualifying = await IsQualifyingAsync(tournamentId, cancellationToken);
+        return qualifying
+            ? await _registrationLock.ExecuteAsync(tournamentId, token => CancelInternalAsync(tournamentId, token), cancellationToken)
+            : await CancelInternalAsync(tournamentId, cancellationToken);
+    }
+
+    private async Task<Result> CancelInternalAsync(Guid tournamentId, CancellationToken cancellationToken)
+    {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
         if (tournament is null) return Result.Failure("Tournament could not be found.");
@@ -244,7 +274,14 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
 
 
-    public async Task<Result<TournamentStatus>>SynchroniseStatusAsync(Guid tournamentId, CancellationToken cancellationToken = default)
+    public async Task<Result<TournamentStatus>> SynchroniseStatusAsync(Guid tournamentId, CancellationToken cancellationToken = default)
+    {
+        return await IsQualifyingAsync(tournamentId, cancellationToken)
+            ? await _registrationLock.ExecuteAsync<TournamentStatus>(tournamentId, token => SynchroniseInternalAsync(tournamentId, token), cancellationToken)
+            : await SynchroniseInternalAsync(tournamentId, cancellationToken);
+    }
+
+    private async Task<Result<TournamentStatus>> SynchroniseInternalAsync(Guid tournamentId, CancellationToken cancellationToken)
     {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
@@ -278,6 +315,10 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
 
 
+
+    private Task<bool> IsQualifyingAsync(Guid tournamentId, CancellationToken cancellationToken) =>
+        _context.Tournaments.AnyAsync(t => t.Id == tournamentId &&
+            t.EntryMode == TournamentEntryMode.TournamentWithQualifiers, cancellationToken);
 
     private static TournamentStatus DeterminePublishedStatus(Tournament tournament)
     {

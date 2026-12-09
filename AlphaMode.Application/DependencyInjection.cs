@@ -27,6 +27,7 @@ using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Application.TournamentStandings.Interfaces;
 using AlphaMode.Application.TournamentStandings.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AlphaMode.Application;
 
@@ -34,6 +35,10 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
+        services.TryAddSingleton(new QualificationOptions(false));
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<QualificationRosterService>();
+        services.AddScoped<QualificationCompetition>();
         services.AddScoped<ITournamentService, TournamentService>();
 
         services.AddScoped<ITournamentPlayerRegistrationService, TournamentPlayerRegistrationService>();

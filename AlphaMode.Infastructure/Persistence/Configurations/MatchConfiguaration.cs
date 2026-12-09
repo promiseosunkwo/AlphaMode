@@ -7,9 +7,23 @@ public class MatchConfiguration : IEntityTypeConfiguration<Match>
 {
     public void Configure(EntityTypeBuilder<Match> builder)
     {
-        builder.ToTable("Matches");
+        builder.ToTable("Matches", table => table.HasCheckConstraint("CK_Matches_Qualification",
+            "([QualificationRoundId] IS NULL AND [QualificationStageId] IS NULL AND [QualificationSlot] IS NULL AND [QualificationDispute] IS NULL) OR " +
+            "([QualificationRoundId] IS NOT NULL AND [QualificationStageId] IS NOT NULL AND [TournamentId] IS NOT NULL AND [QualificationSlot] IS NOT NULL AND [QualificationSlot] > 0 AND [IsRanked] = 0)"));
+        builder.HasOne(x => x.QualificationRound).WithMany()
+            .HasForeignKey(x => new { x.TournamentId, x.QualificationStageId, x.QualificationRoundId })
+            .HasPrincipalKey(x => new { x.TournamentId, x.StageId, x.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => new { x.QualificationRoundId, x.QualificationSlot }).IsUnique()
+            .HasFilter("[QualificationRoundId] IS NOT NULL");
+        builder.HasIndex(x => new { x.QualificationStageId, x.QualificationRoundId, x.Id },
+            "IX_Matches_QualificationAssignmentOwner").IsUnique().HasFilter(null);
+        builder.HasIndex(x => new { x.QualificationStageId, x.QualificationRoundId, x.Status })
+            .HasFilter("[QualificationStageId] IS NOT NULL");
+        builder.Property(x => x.QualificationDispute).HasMaxLength(500);
 
         builder.HasKey(x => x.Id);
+        builder.HasIndex(x => x.TournamentId);
 
         builder.Property(x => x.RoundNumber)
             .IsRequired();

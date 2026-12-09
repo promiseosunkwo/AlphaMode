@@ -61,7 +61,9 @@
                     <h3>@(FeaturedTournament?.Name ?? (TournamentUnavailable ? "Featured tournament unavailable" : "New tournaments coming soon"))</h3>
                     <p>@(FeaturedTournament is null
                         ? (TournamentUnavailable ? "Browse the tournament directory to see what’s available." : "Create an account and be ready for the next competition.")
-                        : $"{FeaturedTournament.RegisteredPlayers} / {FeaturedTournament.MaxPlayers} players · {FeaturedTournament.Format}")</p>
+                        : FeaturedTournament.EntryMode == AlphaMode.Domain.Enums.TournamentEntryMode.TournamentWithQualifiers
+                            ? $"{FeaturedTournament.RegisteredPlayers} registered · {FeaturedTournament.FinalistCount} championship places"
+                            : $"{FeaturedTournament.RegisteredPlayers} / {FeaturedTournament.MaxPlayers} players · {FeaturedTournament.Format}")</p>
                 </ChildContent>
             </LoadingSection>
 

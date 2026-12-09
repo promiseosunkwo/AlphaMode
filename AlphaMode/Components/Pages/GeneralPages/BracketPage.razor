@@ -1,12 +1,88 @@
 @page "/tournaments/{TournamentId:guid}/bracket"
 @rendermode InteractiveServer
+@using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.TournamentFixtures.DTOs
 @using AlphaMode.Application.TournamentFixtures.Interfaces
 @using AlphaMode.Components.Sections.Shared
-@inject ITournamentFixtureService FixtureService
+@inject IServiceScopeFactory ReadScopeFactory
+@inject ILogger<BracketPage> Logger
 
 <PageTitle>Tournament bracket | AlphaMode</PageTitle><div class="alpha-page"><Navbar /><main class="public-main"><section class="public-hero"><div><span>Competition bracket</span><h1>@(fixture?.TournamentName ?? "Tournament bracket")</h1><p>Round-by-round progression from published tournament fixtures.</p></div></section><section class="public-section">
-@if (isLoading) { <ContentSkeleton Variant="bracket" Rows="3" Label="Loading bracket" /> } else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> } else if (fixture?.FixturesGenerated != true) { <EmptyState Title="Bracket not published" Message="The organizer has not generated this tournament bracket yet." /> } else { <div class="public-bracket">@foreach (var round in fixture.Rounds) { <section><header><span>Round @round.RoundNumber</span><h2>@round.Name</h2></header>@foreach (var match in round.Matches) { <article><div class="@(match.WinnerId == match.PlayerOneId ? "winner" : null)"><span>@match.PlayerOneName</span><b>@(match.PlayerOneScore?.ToString() ?? "—")</b></div><div class="@(match.WinnerId == match.PlayerTwoId ? "winner" : null)"><span>@match.PlayerTwoName</span><b>@(match.PlayerTwoScore?.ToString() ?? "—")</b></div><small>@match.Status</small></article> }</section> }</div> }
+@if (isLoading) { <ContentSkeleton Variant="bracket" Rows="3" Label="Loading bracket" /> } else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> } else if (fixture?.FixturesGenerated != true) { <EmptyState Title="Bracket not published" Message="The organizer has not generated this tournament bracket yet." /> } else { <div class="public-bracket">@foreach (var round in fixture.Rounds) { <section><header><span>Round @round.RoundNumber</span><h2>@round.Name</h2></header>@foreach (var match in round.Matches) { <article><div class="@(match.WinnerId == match.PlayerOneId ? "winner" : null)"><span>@match.PlayerOneName</span><b>@(match.PlayerOneScore?.ToString() ?? "—")</b></div><div class="@(match.WinnerId == match.PlayerTwoId ? "winner" : null)"><span>@match.PlayerTwoName</span><b>@(match.PlayerTwoScore?.ToString() ?? "—")</b></div><small>@match.Status</small></article> }</section> }</div>
+    <FixturePagination Fixture="fixture" PageSize="pageSize" Round="roundFilter" IsBusy="isLoading"
+                       PageChanged="ChangePageAsync" PageSizeChanged="ChangePageSizeAsync" RoundChanged="ChangeRoundAsync" />
+}
 </section></main><Footer /></div>
-@code { [Parameter] public Guid TournamentId { get; set; } private TournamentFixtureDto? fixture; private bool isLoading; private string? errorMessage; protected override Task OnParametersSetAsync() => LoadAsync(); private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var result = await FixtureService.GetAsync(TournamentId); if (!result.Succeeded) { errorMessage = result.Error; return; } fixture = result.Value; } finally { isLoading = false; } } }
+@code {
+    [Parameter] public Guid TournamentId { get; set; }
+    private TournamentFixtureDto? fixture;
+    private readonly AlphaMode.Services.ReadVersion readVersion = new();
+    private Guid loadedTournamentId;
+    private int page = 1;
+    private int pageSize = MatchPaging.DefaultPageSize;
+    private int? roundFilter;
+    private bool isLoading;
+    private string? errorMessage;
 
+    protected override Task OnParametersSetAsync()
+    {
+        if (loadedTournamentId == TournamentId) return Task.CompletedTask;
+        loadedTournamentId = TournamentId;
+        fixture = null;
+        page = 1;
+        roundFilter = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = readVersion.Begin();
+        var tournamentId = TournamentId;
+        isLoading = true;
+        errorMessage = null;
+        try
+        {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<ITournamentFixtureService>()
+                .GetPageAsync(tournamentId, page, pageSize, roundFilter, publicOnly: true);
+            if (!readVersion.IsCurrent(version)) return;
+            if (result.Succeeded && result.Value is not null)
+            {
+                fixture = result.Value;
+                page = fixture.Page;
+            }
+            else errorMessage = "Tournament fixtures could not be loaded.";
+        }
+        catch (Exception ex)
+        {
+            if (!readVersion.IsCurrent(version)) return;
+            Logger.LogWarning(ex, "Unable to load bracket for tournament {TournamentId}", tournamentId);
+            errorMessage = "Tournament fixtures could not be loaded.";
+        }
+        finally
+        {
+            if (readVersion.IsCurrent(version)) isLoading = false;
+        }
+    }
+
+    private Task ChangePageAsync(int value)
+    {
+        if (isLoading) return Task.CompletedTask;
+        page = value;
+        return LoadAsync();
+    }
+
+    private Task ChangePageSizeAsync(int value)
+    {
+        if (isLoading) return Task.CompletedTask;
+        pageSize = value;
+        return ChangePageAsync(1);
+    }
+
+    private Task ChangeRoundAsync(int? value)
+    {
+        if (isLoading) return Task.CompletedTask;
+        roundFilter = value;
+        return ChangePageAsync(1);
+    }
+}

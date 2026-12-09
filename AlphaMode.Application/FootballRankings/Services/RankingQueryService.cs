@@ -24,6 +24,13 @@ public sealed class RankingQueryService : IRankingQueryService
         return Result<IReadOnlyList<LeaderboardEntryDto>>.Success(result);
     }
 
+    public async Task<IReadOnlyList<ProfileRatingDto>> GetProfileRatingsAsync(string userId, CancellationToken cancellationToken = default) =>
+        await _context.Rankings.AsNoTracking().Where(x => x.Player.UserId == userId)
+            .OrderBy(x => x.Game.Name).ThenBy(x => x.GameId)
+            .Select(x => new ProfileRatingDto(x.Game.Name, 1 + _context.Rankings.Count(other =>
+                other.GameId == x.GameId && other.EloRating > x.EloRating), x.EloRating))
+            .ToListAsync(cancellationToken);
+
     public async Task<Result<PlayerRatingSummaryDto?>> GetPlayerSummaryAsync(string userId, Guid gameId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(userId) || gameId == Guid.Empty) return Result<PlayerRatingSummaryDto?>.Success(null);

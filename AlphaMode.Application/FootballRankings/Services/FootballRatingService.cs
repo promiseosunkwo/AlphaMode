@@ -23,6 +23,9 @@ public sealed class FootballRatingService : IFootballRatingService
         if (existingRows == 2) return Result.Success("Elo was already processed for this match.");
         if (existingRows != 0) return Result.Failure("The match has incomplete Elo history and requires a rebuild.");
 
+        if (await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
+            return Result.Success("Qualification matches are unranked.");
+
         var sequence = await _context.GetNextFootballRatingSequenceAsync(cancellationToken);
         await ApplyCoreAsync(match, sequence, cancellationToken);
         return Result.Success("Elo ratings updated.");

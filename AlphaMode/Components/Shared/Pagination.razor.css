@@ -1,0 +1,20 @@
+.pagination-size {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+.pagination-size select {
+    min-height: 2.5rem;
+    padding: .3rem .7rem;
+    border: 1px solid #545e73;
+    border-radius: .5rem;
+    background: #151a24;
+    color: #e5ebf5;
+}
+.pagination-size select:focus-visible,
+.public-pagination button:focus-visible {
+    outline: 2px solid #a995ff;
+    outline-offset: 2px;
+}
+.public-pagination { flex-wrap: wrap; }

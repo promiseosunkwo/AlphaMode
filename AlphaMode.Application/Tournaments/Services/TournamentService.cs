@@ -1,8 +1,9 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Tournaments.DTOs;
 using AlphaMode.Application.Tournaments.Interfaces;
+using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Domain.Entities;
 using AlphaMode.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -13,16 +14,54 @@ public class TournamentService : ITournamentService
 {
     private readonly IApplicationDbContext _context;
 
-    public TournamentService(IApplicationDbContext context)
+    private readonly QualificationOptions _qualification;
+    private readonly ITournamentRegistrationLock _registrationLock;
+
+    public TournamentService(IApplicationDbContext context, QualificationOptions qualification, ITournamentRegistrationLock registrationLock)
     {
         _context = context;
+        _qualification = qualification;
+        _registrationLock = registrationLock;
     }
 
     public async Task<Result<IReadOnlyList<TournamentDto>>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var tournaments = await _context.Tournaments
-            .AsNoTracking()
-            .OrderByDescending(t => t.CreatedDate)
+        var items = await ProjectList(OrderNewest(VisibleTournaments())).ToListAsync(cancellationToken);
+        return Result<IReadOnlyList<TournamentDto>>.Success(items);
+    }
+
+    public async Task<Result<PagedResult<TournamentDto>>> GetPageAsync(int page, int pageSize, bool publicOnly,
+        TournamentStatus? status = null, string? search = null, CancellationToken cancellationToken = default)
+    {
+        var query = VisibleTournaments();
+        if (publicOnly)
+            query = query.Where(t => t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled);
+
+        if (status.HasValue)
+            query = query.Where(t => t.Status == status.Value);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.ToUpperInvariant();
+            query = query.Where(t => t.Name.ToUpper().Contains(term) || t.Game.Name.ToUpper().Contains(term));
+        }
+
+        pageSize = Math.Clamp(pageSize, 1, 50);
+        var count = await query.CountAsync(cancellationToken);
+        page = Math.Clamp(page, 1, Math.Max(1, (int)Math.Ceiling(count / (double)pageSize)));
+        var items = await ProjectList(OrderNewest(query).Skip((page - 1) * pageSize).Take(pageSize))
+            .ToListAsync(cancellationToken);
+        return Result<PagedResult<TournamentDto>>.Success(PagedResult<TournamentDto>.Create(items, page, pageSize, count));
+    }
+
+    private IQueryable<Tournament> VisibleTournaments() => _context.Tournaments.AsNoTracking()
+        .Where(t => _qualification.Enabled || t.EntryMode == TournamentEntryMode.DirectEntry);
+
+    private static IOrderedQueryable<Tournament> OrderNewest(IQueryable<Tournament> query) =>
+        query.OrderByDescending(t => t.CreatedDate).ThenByDescending(t => t.Id);
+
+    private static IQueryable<TournamentDto> ProjectList(IQueryable<Tournament> query) =>
+        query
             .Select(t => new TournamentDto
             {
                 Id = t.Id,
@@ -41,6 +80,10 @@ public class TournamentService : ITournamentService
                 RegistrationDeadline = t.RegistrationDeadline,
                 EntryFee = t.EntryFee,
                 MaxPlayers = t.MaxPlayers,
+                EntryMode = t.EntryMode,
+                CheckInOpensUtc = t.CheckInOpensUtc,
+                CheckInClosesUtc = t.CheckInClosesUtc,
+                FinalistCount = t.Stages.Where(s => s.Kind == TournamentStageKind.Championship).Select(s => s.RequiredEntrants).FirstOrDefault(),
                 RegisteredPlayers = t.Registrations.Count(r =>
                     r.Status != TournamentRegistrationStatus.Cancelled &&
                     r.Status != TournamentRegistrationStatus.Withdrawn &&
@@ -48,12 +91,7 @@ public class TournamentService : ITournamentService
                 Slug = t.Slug,
                 ImageUrl = t.ImageUrl,
                 Status = t.Status
-            })
-            .ToListAsync(cancellationToken);
-
-        return Result<IReadOnlyList<TournamentDto>>
-            .Success(tournaments);
-    }
+            });
 
     public async Task<Result<TournamentDto>> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -78,6 +116,10 @@ public class TournamentService : ITournamentService
                 RegistrationDeadline = t.RegistrationDeadline,
                 EntryFee = t.EntryFee,
                 MaxPlayers = t.MaxPlayers,
+                EntryMode = t.EntryMode,
+                CheckInOpensUtc = t.CheckInOpensUtc,
+                CheckInClosesUtc = t.CheckInClosesUtc,
+                FinalistCount = t.Stages.Where(s => s.Kind == TournamentStageKind.Championship).Select(s => s.RequiredEntrants).FirstOrDefault(),
                 RegisteredPlayers = t.Registrations.Count(r =>
                     r.Status != TournamentRegistrationStatus.Cancelled &&
                     r.Status != TournamentRegistrationStatus.Withdrawn &&
@@ -107,7 +149,7 @@ public class TournamentService : ITournamentService
 
         var tournament = await _context.Tournaments
             .AsNoTracking()
-            .Where(t => t.Slug == slug)
+            .Where(t => t.Slug == slug && (_qualification.Enabled || t.EntryMode == TournamentEntryMode.DirectEntry))
             .Select(t => new TournamentDto
             {
                 Id = t.Id,
@@ -126,6 +168,10 @@ public class TournamentService : ITournamentService
                 RegistrationDeadline = t.RegistrationDeadline,
                 EntryFee = t.EntryFee,
                 MaxPlayers = t.MaxPlayers,
+                EntryMode = t.EntryMode,
+                CheckInOpensUtc = t.CheckInOpensUtc,
+                CheckInClosesUtc = t.CheckInClosesUtc,
+                FinalistCount = t.Stages.Where(s => s.Kind == TournamentStageKind.Championship).Select(s => s.RequiredEntrants).FirstOrDefault(),
                 RegisteredPlayers = t.Registrations.Count(r =>
                     r.Status != TournamentRegistrationStatus.Cancelled &&
                     r.Status != TournamentRegistrationStatus.Withdrawn &&
@@ -178,7 +224,18 @@ public class TournamentService : ITournamentService
                 "The tournament entry fee cannot be negative.");
         }
 
-        if (request.MaxPlayers < 2)
+        if (!Enum.IsDefined(request.EntryMode))
+            return Result<Guid>.Failure("Choose a supported tournament entry mode.");
+        var qualifying = request.EntryMode == TournamentEntryMode.TournamentWithQualifiers;
+        if (qualifying)
+        {
+            if (!_qualification.Enabled) return Result<Guid>.Failure("Tournament qualification is unavailable.");
+            var qualification = QualificationPolicy.ValidateConfiguration(request.Format, request.FinalistCount,
+                request.RegistrationOpenDate, request.RegistrationDeadline, request.CheckInOpensUtc, request.CheckInClosesUtc, request.StartDate);
+            if (!qualification.Succeeded) return Result<Guid>.Failure(qualification.Error!);
+        }
+
+        if (!qualifying && request.MaxPlayers < 2)
         {
             return Result<Guid>.Failure(
                 "A tournament must allow at least two players.");
@@ -191,7 +248,7 @@ public class TournamentService : ITournamentService
         var tournament = new Tournament
         {
             Name = request.Name.Trim(),
-            Description = request.Description.Trim(),
+            Description = request.Description?.Trim() ?? string.Empty,
             GameId = request.GameId,
             Format = request.Format,
             StartDate = request.StartDate,
@@ -200,6 +257,9 @@ public class TournamentService : ITournamentService
             RegistrationDeadline = request.RegistrationDeadline,
             EntryFee = request.EntryFee,
             MaxPlayers = request.MaxPlayers,
+            EntryMode = request.EntryMode,
+            CheckInOpensUtc = qualifying ? request.CheckInOpensUtc : null,
+            CheckInClosesUtc = qualifying ? request.CheckInClosesUtc : null,
             ImageUrl = request.ImageUrl,
             Legs = request.Legs,
             PointsForWin = request.PointsForWin,
@@ -209,6 +269,18 @@ public class TournamentService : ITournamentService
             Status = TournamentStatus.Draft
         };
 
+        if (qualifying)
+        {
+            tournament.Stages.Add(new TournamentStage
+            {
+                Ordinal = 1, Kind = TournamentStageKind.Qualification, Format = TournamentFormat.SingleElimination
+            });
+            tournament.Stages.Add(new TournamentStage
+            {
+                Ordinal = 2, Kind = TournamentStageKind.Championship, Format = TournamentFormat.SingleElimination,
+                RequiredEntrants = request.FinalistCount
+            });
+        }
         _context.Tournaments.Add(tournament);
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -250,6 +322,15 @@ public class TournamentService : ITournamentService
 
     public async Task<Result> UpdateAsync(UpdateTournamentRequest request, CancellationToken cancellationToken = default)
     {
+        var qualifying = await _context.Tournaments.AnyAsync(t => t.Id == request.Id &&
+            t.EntryMode == TournamentEntryMode.TournamentWithQualifiers, cancellationToken);
+        return qualifying
+            ? await _registrationLock.ExecuteAsync(request.Id, token => UpdateInternalAsync(request, token), cancellationToken)
+            : await UpdateInternalAsync(request, cancellationToken);
+    }
+
+    private async Task<Result> UpdateInternalAsync(UpdateTournamentRequest request, CancellationToken cancellationToken)
+    {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == request.Id, cancellationToken);
 
 
@@ -287,6 +368,24 @@ public class TournamentService : ITournamentService
             return Result.Failure(dateValidation.Error!);
         }
 
+        if (tournament.EntryMode != request.EntryMode)
+            return Result.Failure("The tournament entry mode is fixed when the tournament is created.");
+
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+        {
+            if (!_qualification.Enabled || tournament.Status != TournamentStatus.Draft)
+                return Result.Failure("Qualifying tournament configuration can only be edited in draft.");
+            var qualification = QualificationPolicy.ValidateConfiguration(request.Format, request.FinalistCount,
+                request.RegistrationOpenDate, request.RegistrationDeadline, request.CheckInOpensUtc, request.CheckInClosesUtc, request.TournamentStartDate);
+            if (!qualification.Succeeded) return qualification;
+            var championship = await _context.TournamentStages.SingleOrDefaultAsync(s => s.TournamentId == tournament.Id &&
+                s.Kind == TournamentStageKind.Championship, cancellationToken);
+            if (championship is null) return Result.Failure("The championship stage is missing.");
+            championship.RequiredEntrants = request.FinalistCount;
+            tournament.CheckInOpensUtc = request.CheckInOpensUtc;
+            tournament.CheckInClosesUtc = request.CheckInClosesUtc;
+        }
+
         tournament.Name = request.Name.Trim();
 
         tournament.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
@@ -303,7 +402,8 @@ public class TournamentService : ITournamentService
 
         tournament.RegistrationDeadline = request.RegistrationDeadline;
 
-        tournament.MaxPlayers = request.MaxPlayers;
+        if (tournament.EntryMode == TournamentEntryMode.DirectEntry)
+            tournament.MaxPlayers = request.MaxPlayers;
 
         tournament.EntryFee = request.EntryFee;
 
@@ -365,6 +465,8 @@ public class TournamentService : ITournamentService
                 "This tournament cannot be deleted because matches have already been created.");
         }
 
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+            return Result.Failure("Qualifying tournaments cannot be deleted through the direct-entry workflow.");
         _context.Tournaments.Remove(tournament);
 
         await _context.SaveChangesAsync(cancellationToken);

@@ -9,6 +9,8 @@ public static class RankedMatchEligibilityPolicy
     public static Result Validate(Match match)
     {
         // Elo is deliberately opt-in. Friendlies and other standalone matches remain recorded but unranked.
+        if (match.QualificationStageId.HasValue)
+            return Result.Failure("Qualification matches are unranked.");
         if (!match.IsRanked)
             return Result.Failure("This match is not ranked.");
         if (match.Type != AlphaMode.Domain.Enums.MatchType.Tournament || !match.TournamentId.HasValue)

@@ -3,6 +3,7 @@ using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.TournamentFixtures.DTOs;
 using AlphaMode.Application.TournamentFixtures.Interfaces;
 using AlphaMode.Application.TournamentStandings.Interfaces;
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Domain.Entities;
 using AlphaMode.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -14,10 +15,14 @@ public class TournamentFixtureService : ITournamentFixtureService
     private readonly IApplicationDbContext _context;
     private readonly ITournamentStandingsQueryService _leaguestandingUpdater;
 
-    public TournamentFixtureService(IApplicationDbContext context, ITournamentStandingsQueryService leaguestandingUpdater)
+    private readonly bool _qualifiersEnabled;
+
+    public TournamentFixtureService(IApplicationDbContext context, ITournamentStandingsQueryService leaguestandingUpdater,
+        QualificationOptions? qualification = null)
     {
         _context = context;
         _leaguestandingUpdater = leaguestandingUpdater;
+        _qualifiersEnabled = qualification?.Enabled == true;
     }
 
 
@@ -25,7 +30,15 @@ public class TournamentFixtureService : ITournamentFixtureService
     // GET EXISTING FIXTURES
     // =====================================================
 
-    public async Task<Result<TournamentFixtureDto>> GetAsync(Guid tournamentId, CancellationToken cancellationToken = default)
+    public Task<Result<TournamentFixtureDto>> GetAsync(Guid tournamentId, CancellationToken cancellationToken = default) =>
+        ReadFixturesAsync(tournamentId, null, MatchPaging.DefaultPageSize, null, false, cancellationToken);
+
+    public Task<Result<TournamentFixtureDto>> GetPageAsync(Guid tournamentId, int page, int pageSize,
+        int? round = null, bool publicOnly = false, CancellationToken cancellationToken = default) =>
+        ReadFixturesAsync(tournamentId, page, pageSize, round, publicOnly, cancellationToken);
+
+    private async Task<Result<TournamentFixtureDto>> ReadFixturesAsync(Guid tournamentId, int? page, int pageSize,
+        int? round, bool publicOnly, CancellationToken cancellationToken)
     {
         if (tournamentId == Guid.Empty)
         {
@@ -34,13 +47,16 @@ public class TournamentFixtureService : ITournamentFixtureService
 
         var tournament = await _context.Tournaments
                 .AsNoTracking()
-                .Where(x => x.Id == tournamentId)
+                .Where(x => x.Id == tournamentId && (!publicOnly ||
+                    (x.Status != TournamentStatus.Draft && x.Status != TournamentStatus.Cancelled &&
+                     (_qualifiersEnabled || x.EntryMode == TournamentEntryMode.DirectEntry))))
                 .Select(x => new
                 {
                     x.Id,
                     x.Name,
                     GameName = x.Game.Name,
                     x.Format,
+                    x.EntryMode,
                     x.StartDate,
                     x.Legs
                 })
@@ -54,12 +70,23 @@ public class TournamentFixtureService : ITournamentFixtureService
         var eligiblePlayers = await _context.TournamentRegistrations.AsNoTracking().CountAsync(
                     x => x.TournamentId == tournamentId && x.Status == TournamentRegistrationStatus.CheckedIn, cancellationToken);
 
-        var matches = await _context.Matches
-                .AsNoTracking()
-                .Where(x => x.TournamentId == tournamentId)
+        var tournamentMatches = _context.Matches.AsNoTracking().Where(x => x.TournamentId == tournamentId &&
+            (x.QualificationRoundId == null || (_qualifiersEnabled && x.QualificationRound!.PublishedAtUtc != null)) &&
+            (!publicOnly || (x.Tournament!.Status != TournamentStatus.Draft && x.Tournament.Status != TournamentStatus.Cancelled)));
+        var roundKeys = await tournamentMatches.Select(x => new { x.RoundNumber, x.MatchWeek }).Distinct()
+            .ToListAsync(cancellationToken);
+        var roundNumbers = roundKeys.Select(x => x.RoundNumber).Distinct().Order().ToArray();
+        var matchweeks = tournament.Format == TournamentFormat.League
+            ? roundKeys.Select(x => x.MatchWeek ?? x.RoundNumber).Distinct().Order().ToArray()
+            : [];
+        var filtered = round.HasValue && (tournament.Format == TournamentFormat.League || tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+            ? tournamentMatches.Where(x => (x.MatchWeek ?? x.RoundNumber) == round.Value)
+            : tournamentMatches;
+        var query = filtered
                 .OrderBy(x => x.RoundNumber)
                 .ThenBy(x => x.MatchWeek)
                 .ThenBy(x => x.CreatedDate)
+                .ThenBy(x => x.Id)
                 .Select(x => new FixtureMatchDto
                 {
                     MatchId = x.Id,
@@ -91,14 +118,18 @@ public class TournamentFixtureService : ITournamentFixtureService
                     PlayerOnePenaltyScore = x.Score != null ? x.Score.PlayerOnePenaltyScore : null,
 
                     PlayerTwoPenaltyScore = x.Score != null ? x.Score.PlayerTwoPenaltyScore : null,
-                }).ToListAsync(cancellationToken);
+                });
 
-                    var rounds = matches.GroupBy(x => x.RoundNumber).OrderBy(x => x.Key).Select(group =>
+        var matchPage = page.HasValue
+            ? await MatchPaging.ReadAsync(query, page.Value, pageSize, cancellationToken)
+            : null;
+        var matches = matchPage?.Items ?? await query.ToListAsync(cancellationToken);
+        var rounds = matches.GroupBy(x => x.RoundNumber).OrderBy(x => x.Key).Select(group =>
                     new FixtureRoundDto
                     {
                         RoundNumber = group.Key,
 
-                        Name = GetRoundName(tournament.Format, group.Key, matches.Max(x => x.RoundNumber)),
+                        Name = GetRoundName(tournament.Format, group.Key, roundNumbers.Length > 0 ? roundNumbers[^1] : group.Key),
 
                         Matches = group.ToList()
                     }).ToList();
@@ -119,7 +150,12 @@ public class TournamentFixtureService : ITournamentFixtureService
 
                     EligiblePlayers = eligiblePlayers,
 
-                    FixturesGenerated = matches.Count > 0,
+                    EntryMode = tournament.EntryMode,
+                    FixturesGenerated = roundNumbers.Length > 0 || matches.Count > 0,
+                    RoundNumbers = roundNumbers,
+                    Matchweeks = matchweeks,
+                    MatchCount = matchPage?.TotalCount ?? matches.Count,
+                    Page = matchPage?.Page ?? 1,
 
                     Rounds = rounds
                 });
@@ -146,6 +182,7 @@ public class TournamentFixtureService : ITournamentFixtureService
                     x.Name,
                     GameName = x.Game.Name,
                     x.Format,
+                    x.EntryMode,
                     x.StartDate,
                     x.Legs
                 })
@@ -155,6 +192,9 @@ public class TournamentFixtureService : ITournamentFixtureService
         {
             return Result<TournamentFixtureDto>.Failure("Tournament was not found.");
         }
+
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+            return Result<TournamentFixtureDto>.Failure("Qualifying fixture generation is not available in this milestone.");
 
         var fixturesExist = await _context.Matches.AsNoTracking().AnyAsync(x => x.TournamentId == tournamentId, cancellationToken);
 
@@ -272,6 +312,9 @@ public class TournamentFixtureService : ITournamentFixtureService
         //    return Result<FixtureGenerationResultDto>.Failure(
         //        "Fixtures cannot be generated after the scheduled tournament start.");
         //}
+
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+            return Result<FixtureGenerationResultDto>.Failure("Qualifying fixture generation is not available in this milestone.");
 
         var fixturesExist = await _context.Matches.AnyAsync( x => x.TournamentId == tournamentId, cancellationToken);
 

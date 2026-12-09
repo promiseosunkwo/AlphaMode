@@ -24,7 +24,21 @@ else if (dashboard is not null)
     <div class="portal-dashboard-grid">
         <section class="portal-panel span-two"><div class="portal-section-heading"><div><span>Schedule</span><h2>Upcoming matches</h2></div><a href="/dashboard/matches">View all</a></div>
             @if (dashboard.UpcomingMatches.Count == 0) { <EmptyState Title="No upcoming matches" Message="Scheduled tournament and friendly matches will appear here." /> }
-            else { <div class="match-card-grid">@foreach (var match in dashboard.UpcomingMatches.Take(2)) { <article class="portal-match-card"><header><span class="portal-status open">@match.CompetitionName</span><small>@(match.IsRanked ? "Ranked" : "Unranked")</small></header><div class="match-opponents"><strong>@match.PlayerOneName</strong><span>VS</span><strong>@match.PlayerTwoName</strong></div><footer><span>@match.GameName</span><span>@FormatDate(match.ScheduledAt)</span><b>@match.Status</b></footer></article> }</div> }
+            else
+            {
+                <div class="match-card-grid dashboard-schedule">
+                    @foreach (var match in dashboard.UpcomingMatches.Take(2))
+                    {
+                        <article class="schedule-match">
+                            <header><span class="portal-status open">@match.CompetitionName</span><small>@(match.IsRanked ? "Ranked" : "Unranked")</small></header>
+                            <div class="schedule-opponents">
+                                <strong>@match.PlayerOneName</strong><span>VS</span><strong>@match.PlayerTwoName</strong>
+                            </div>
+                            <footer><span>@match.GameName</span><span>@FormatDate(match.ScheduledAt)</span><b>@match.Status</b></footer>
+                        </article>
+                    }
+                </div>
+            }
         </section>
         <section class="portal-panel ranking-preview"><div class="portal-section-heading"><div><span>Leaderboard</span><h2>Your position</h2></div><a href="/dashboard/ranking">Full ranking</a></div><div class="rank-orbit"><strong>@(dashboard.Rank.HasValue ? $"#{dashboard.Rank}" : "—")</strong><span>Game rank</span></div><h3>@dashboard.EloRating.ToString("0") Elo</h3><p>Only completed ranked tournament matches affect this rating.</p></section>
         <section class="portal-panel span-two"><div class="portal-section-heading"><div><span>Competitions</span><h2>Your tournaments</h2></div><a href="/dashboard/my-tournaments">View all</a></div>

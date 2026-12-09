@@ -19,6 +19,9 @@ public class AlphaModeStandingService : ITournamentStandingService
     public async Task<Result> ApplyResultAsync(Match match, int playerOneScore, int playerTwoScore, CancellationToken cancellationToken = default)
     {
         // TournamentId is nullable for friendlies; standings remain strictly tournament-only.
+        if (match.QualificationStageId.HasValue || await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
+            return Result.Failure("Qualification matches do not change league standings.");
+
         if (!match.TournamentId.HasValue || match.Tournament is null)
         {
             return Result.Failure("Tournament standings require a tournament match.");
@@ -71,6 +74,9 @@ public class AlphaModeStandingService : ITournamentStandingService
         CancellationToken cancellationToken = default)
     {
         // A standalone friendly must never enter forfeiture or league-standing processing.
+        if (match.QualificationStageId.HasValue || await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
+            return Result.Failure("Qualification matches do not change league standings.");
+
         if (!match.TournamentId.HasValue || match.Tournament is null)
         {
             return Result.Failure("Tournament standings require a tournament match.");

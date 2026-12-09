@@ -1,8 +1,10 @@
 @page "/dashboard/fixtures"
 @rendermode InteractiveServer
 @layout AlphaMode.Components.Layout.UserLayout
+@using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.Dashboards.DTOs
 @using AlphaMode.Application.Dashboards.Interfaces
+@using AlphaMode.Domain.Enums
 @using AlphaMode.Components.Sections.UserSectionComponents
 @using Microsoft.AspNetCore.Components.Authorization
 @inject IDashboardQueryService DashboardService
@@ -10,7 +12,7 @@
 
 <PageTitle>Fixtures | AlphaMode</PageTitle>
 <PortalPageHeader Eyebrow="Competition" Title="Tournament fixtures" Description="Follow fixtures from tournaments you have actually joined.">
-    <Actions>@if (data?.Tournaments.Count > 0) { <select class="portal-select" value="@selectedTournamentId" @onchange="SelectTournament">@foreach (var item in data.Tournaments) { <option value="@item.TournamentId">@item.Name · @item.GameName</option> }</select> }</Actions>
+    <Actions>@if (tournaments.Count > 0) { <select class="portal-select" value="@selectedTournamentId" aria-label="Tournament" disabled="@isLoading" @onchange="SelectTournamentAsync">@foreach (var item in tournaments) { <option value="@item.TournamentId">@item.Name · @item.GameName</option> }</select> }</Actions>
 </PortalPageHeader>
 
 @if (isLoading)
@@ -25,31 +27,104 @@ else
     <section class="fixture-summary"><div><span class="game-tile">@Initials(SelectedTournament.GameName)</span><div><small>Current tournament</small><h2>@SelectedTournament.Name</h2><p>@SelectedTournament.Format · starts @SelectedTournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</p></div></div><span class="portal-status live">@SelectedTournament.Status</span></section>
     <section class="portal-panel"><div class="portal-section-heading"><div><span>Bracket schedule</span><h2>Your fixture path</h2></div><small>Times shown in local time</small></div>
         @if (!SelectedMatches.Any()) { <EmptyState Title="Fixtures not available" Message="The administrator has not generated your fixtures for this tournament yet." /> }
-        else { <div class="fixture-timeline">@foreach (var fixture in SelectedMatches) { <article class="fixture-row is-player"><div class="fixture-round">R@fixture.RoundNumber</div><div class="fixture-players"><strong>@fixture.PlayerOneName</strong><span>@Score(fixture)</span><strong>@fixture.PlayerTwoName</strong></div><div class="fixture-time"><strong>@(fixture.ScheduledAt?.ToLocalTime().ToString("ddd dd MMM") ?? "Date TBC")</strong><small>@(fixture.ScheduledAt?.ToLocalTime().ToString("HH:mm") ?? "Time TBC") · @fixture.GameName</small></div><span class="portal-status @(fixture.Status == MatchStatus.Completed ? "pending" : "open")">@fixture.Status</span></article> }</div> }
+        else
+        {
+            <PlayerFixturePath Matches="SelectedMatches" Format="SelectedTournament.Format" />
+        }
+        <Pagination CurrentPage="page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize"
+        PageSizeChanged="ChangePageSizeAsync" TotalItems="@totalCount" IsBusy="isLoading" AriaLabel="Player fixture pages" />
     </section>
     <aside class="portal-callout"><span>i</span><div><strong>Match check-in</strong><p>Check in before your scheduled match. Missing check-in may result in a forfeit.</p></div><a href="/dashboard/matches">Open matches</a></aside>
 }
 
 @code {
-    private UserFixturesDto? data; private Guid selectedTournamentId; private bool isLoading = true; private string? errorMessage;
-    private UserTournamentSummaryDto? SelectedTournament => data?.Tournaments.FirstOrDefault(x => x.TournamentId == selectedTournamentId);
-    
-    private IEnumerable<UserMatchDto> SelectedMatches =>
-    (data?.Matches ?? Enumerable.Empty<UserMatchDto>())
-        .Where(x => x.TournamentId == selectedTournamentId)
-        .OrderBy(x => x.RoundNumber)
-        .ThenBy(x => x.ScheduledAt);
+    private IReadOnlyList<UserTournamentSummaryDto> tournaments = [];
+    private IReadOnlyList<UserMatchDto> SelectedMatches = [];
+    private Guid selectedTournamentId;
+    private int totalCount;
+    private bool isLoading = true;
+    private string? errorMessage;
+    private UserTournamentSummaryDto? SelectedTournament => tournaments.FirstOrDefault(x => x.TournamentId == selectedTournamentId);
+
+    private int page = 1;
+    private int pageSize = MatchPaging.DefaultPageSize;
+
+    private async Task ChangePageAsync(int value)
+    {
+        if (isLoading) return;
+        page = value;
+        await LoadAsync();
+    }
+
+    private async Task ChangePageSizeAsync(int value)
+    {
+        if (isLoading) return;
+        pageSize = value;
+        await ChangePageAsync(1);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-
         await LoadAsync();
         StateHasChanged();
     }
-    private async Task LoadAsync() { isLoading = true; errorMessage = null; try { var state = await AuthenticationStateProvider.GetAuthenticationStateAsync(); var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value; if (string.IsNullOrWhiteSpace(userId)) { errorMessage = "Your identity could not be loaded."; return; } var result = await DashboardService.GetUserFixturesAsync(userId); if (!result.Succeeded) { errorMessage = result.Error ?? "Fixtures could not be loaded."; return; } data = result.Value; if (data?.Tournaments.Any(item => item.TournamentId == selectedTournamentId) != true) selectedTournamentId = data?.Tournaments.FirstOrDefault()?.TournamentId ?? Guid.Empty; } catch (Exception ex) { Console.WriteLine(ex); errorMessage = "Fixtures could not be loaded."; } finally { isLoading = false; } }
-    private void SelectTournament(ChangeEventArgs args) { if (Guid.TryParse(args.Value?.ToString(), out var id)) selectedTournamentId = id; }
-    private static string Score(UserMatchDto match) => match.PlayerOneScore.HasValue ? $"{match.PlayerOneScore} – {match.PlayerTwoScore}" : "vs";
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        errorMessage = null;
+        try
+        {
+            var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                errorMessage = "Your identity could not be loaded.";
+                return;
+            }
+
+            var registrations = await DashboardService.GetUserTournamentsAsync(userId);
+            if (!registrations.Succeeded)
+            {
+                errorMessage = registrations.Error ?? "Fixtures could not be loaded.";
+                return;
+            }
+
+            tournaments = registrations.Value ?? [];
+            if (SelectedTournament is null)
+            {
+                selectedTournamentId = tournaments.FirstOrDefault()?.TournamentId ?? Guid.Empty;
+                page = 1;
+            }
+
+            SelectedMatches = [];
+            totalCount = 0;
+            if (SelectedTournament is not null)
+            {
+                var result = await DashboardService.GetUserFixturePageAsync(userId, selectedTournamentId, page, pageSize);
+                SelectedMatches = result.Items;
+                totalCount = result.TotalCount;
+                page = result.Page;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            errorMessage = "Fixtures could not be loaded.";
+        }
+        finally { isLoading = false; }
+    }
+
+    private Task SelectTournamentAsync(ChangeEventArgs args)
+    {
+        if (isLoading || !Guid.TryParse(args.Value?.ToString(), out var id) ||
+            !tournaments.Any(x => x.TournamentId == id) || id == selectedTournamentId)
+            return Task.CompletedTask;
+        selectedTournamentId = id;
+        return ChangePageAsync(1);
+    }
+
     private static string Initials(string value) => string.Concat(value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => char.ToUpperInvariant(x[0])));
 }
 

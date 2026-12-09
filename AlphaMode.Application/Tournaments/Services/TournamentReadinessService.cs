@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Tournaments.DTOs;
 using AlphaMode.Application.Tournaments.Interfaces;
@@ -33,6 +33,12 @@ public sealed class TournamentReadinessService : ITournamentReadinessService
         {
             TournamentId = tournamentId
         };
+
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+        {
+            readiness.Issues.Add("Qualifying tournaments cannot start through the direct-entry workflow.");
+            return Result<TournamentReadinessDto>.Success(readiness);
+        }
 
         var now = DateTime.UtcNow;
 

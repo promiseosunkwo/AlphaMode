@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.TournamentRegistration.DTOs
 {
@@ -39,6 +39,7 @@ namespace AlphaMode.Application.TournamentRegistration.DTOs
         public int RegisteredPlayers { get; set; }
 
         public int Capacity { get; set; }
+        public TournamentEntryMode EntryMode { get; set; }
 
         public Guid? RegistrationId { get; set; }
 
@@ -50,6 +51,6 @@ namespace AlphaMode.Application.TournamentRegistration.DTOs
 
         public bool HasRegistration => RegistrationId.HasValue;
 
-        public bool IsFull => Capacity > 0 && RegisteredPlayers >= Capacity;
+        public bool IsFull => EntryMode == TournamentEntryMode.DirectEntry && Capacity > 0 && RegisteredPlayers >= Capacity;
     }
 }

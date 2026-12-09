@@ -1,78 +1,168 @@
-﻿@page "/Account/Manage"
-
+@page "/Account/Manage"
 @using System.ComponentModel.DataAnnotations
+@using AlphaMode.Application.Common.Interfaces
+@using AlphaMode.Application.Players.Interfaces
+@using AlphaMode.Application.Players.Requests
 @using AlphaMode.Components.Account
 @using AlphaMode.Domain.Identity
 @using Microsoft.AspNetCore.Identity
-
+@using Microsoft.Data.SqlClient
+@using Microsoft.EntityFrameworkCore
 @inject UserManager<ApplicationUser> UserManager
 @inject SignInManager<ApplicationUser> SignInManager
 @inject IdentityUserAccessor UserAccessor
 @inject IdentityRedirectManager RedirectManager
+@inject IApplicationDbContext Db
+@inject IPlayerService PlayerService
 
-<PageTitle>Profile</PageTitle>
+<PageTitle>Personal information | AlphaMode</PageTitle>
 
-<h3>Profile</h3>
-<StatusMessage />
+<h2>Personal information</h2>
+<StatusMessage Message="@message" />
+@if (Profile is null || Contact is null)
+{
+    <p class="settings-hint" role="status">Loading personal information…</p>
+}
+else
+{
+    <EditForm class="settings-form" Model="Profile" FormName="profile" OnValidSubmit="SaveProfileAsync" method="post">
+        <DataAnnotationsValidator />
+        <div class="settings-field">
+            <label for="account-first-name">First name</label>
+            <InputText id="account-first-name" @bind-Value="Profile!.FirstName" autocomplete="given-name" maxlength="100" />
+            <ValidationMessage For="() => Profile!.FirstName" />
+        </div>
+        <div class="settings-field">
+            <label for="account-last-name">Last name</label>
+            <InputText id="account-last-name" @bind-Value="Profile!.LastName" autocomplete="family-name" maxlength="100" />
+            <ValidationMessage For="() => Profile!.LastName" />
+        </div>
+        <div class="settings-field">
+            <label for="account-gamer-tag">Gamer tag</label>
+            @if (playerId.HasValue)
+            {
+                <InputText id="account-gamer-tag" @bind-Value="Profile!.GamerTag" autocomplete="nickname" maxlength="50" required />
+                <ValidationMessage For="() => Profile!.GamerTag" />
+                @if (gamerTagError is not null)
+                {
+                    <span class="validation-message" role="alert">@gamerTagError</span>
+                }
+                <p class="settings-hint">Use 3–50 letters, numbers, underscores or hyphens.</p>
+            }
+            else
+            {
+                <input id="account-gamer-tag" value="@user.GamerTag" readonly />
+                <p class="settings-hint">A linked player profile is required to change your gamer tag.</p>
+            }
+        </div>
+        <div class="settings-actions">
+            <LoadingButton CssClass="portal-button primary" LoadingText="Saving...">Save profile</LoadingButton>
+        </div>
+    </EditForm>
 
-<div class="row">
-    <div class="col-md-6">
-        <EditForm Model="Input" FormName="profile" OnValidSubmit="OnValidSubmitAsync" method="post">
+    <section class="settings-section">
+        <h3>Phone number</h3>
+        <EditForm class="settings-form" Model="Contact" FormName="phone" OnValidSubmit="SavePhoneAsync" method="post">
             <DataAnnotationsValidator />
-            <ValidationSummary class="text-danger" role="alert" />
-            <div class="form-floating mb-3">
-                <input type="text" value="@username" class="form-control" placeholder="Please choose your username." disabled />
-                <label for="username" class="form-label">Username</label>
+            <div class="settings-field">
+                <label for="account-phone">Phone number (optional)</label>
+                <InputText id="account-phone" type="tel" @bind-Value="Contact!.PhoneNumber" autocomplete="tel" maxlength="50" />
+                <ValidationMessage For="() => Contact!.PhoneNumber" />
             </div>
-            <div class="form-floating mb-3">
-                <InputText @bind-Value="Input.PhoneNumber" class="form-control" placeholder="Please enter your phone number." />
-                <label for="phone-number" class="form-label">Phone number</label>
-                <ValidationMessage For="() => Input.PhoneNumber" class="text-danger" />
+            <div class="settings-actions">
+                <LoadingButton CssClass="portal-button subtle" LoadingText="Saving...">Save phone number</LoadingButton>
             </div>
-            <LoadingButton CssClass="w-100 btn btn-lg btn-primary" LoadingText="Saving...">Save</LoadingButton>
         </EditForm>
-    </div>
-</div>
+    </section>
+}
 
 @code {
     private ApplicationUser user = default!;
-    private string? username;
-    private string? phoneNumber;
+    private Guid? playerId;
+    private string? message;
+    private string? gamerTagError;
 
-    [CascadingParameter]
-    private HttpContext HttpContext { get; set; } = default!;
-
-    [SupplyParameterFromForm]
-    private InputModel Input { get; set; } = new();
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+    [SupplyParameterFromForm(FormName = "profile")] private ProfileInput? Profile { get; set; }
+    [SupplyParameterFromForm(FormName = "phone")] private PhoneInput? Contact { get; set; }
 
     protected override async Task OnInitializedAsync()
     {
         user = await UserAccessor.GetRequiredUserAsync(HttpContext);
-        username = await UserManager.GetUserNameAsync(user);
-        phoneNumber = await UserManager.GetPhoneNumberAsync(user);
-
-        Input.PhoneNumber ??= phoneNumber;
+        var player = await Db.Players.AsNoTracking().Where(x => x.UserId == user.Id)
+            .Select(x => new { x.Id, x.GamerTag }).SingleOrDefaultAsync(HttpContext.RequestAborted);
+        playerId = player?.Id;
+        Profile ??= new() { FirstName = user.FirstName, LastName = user.LastName, GamerTag = player?.GamerTag ?? user.GamerTag };
+        Contact ??= new() { PhoneNumber = user.PhoneNumber };
     }
 
-    private async Task OnValidSubmitAsync()
+    private async Task SaveProfileAsync()
     {
-        if (Input.PhoneNumber != phoneNumber)
+        var firstName = Profile!.FirstName.Trim();
+        var lastName = Profile.LastName.Trim();
+        if (playerId is Guid id)
         {
-            var setPhoneResult = await UserManager.SetPhoneNumberAsync(user, Input.PhoneNumber);
-            if (!setPhoneResult.Succeeded)
+            try
             {
-                RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to set phone number.", HttpContext);
+                var result = await PlayerService.UpdateAsync(new UpdatePlayerRequest
+                {
+                    Id = id, FirstName = firstName, LastName = lastName, GamerTag = Profile.GamerTag?.Trim() ?? ""
+                }, HttpContext.RequestAborted);
+                if (!result.Succeeded)
+                {
+                    gamerTagError = result.Error ?? "Your profile could not be saved.";
+                    return;
+                }
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
+            {
+                gamerTagError = "That gamer tag is already being used by another player.";
+                return;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                message = "Error: Your profile changed while you were editing it. Reload the page and try again.";
+                return;
+            }
+        }
+        else
+        {
+            user.FirstName = firstName;
+            user.LastName = lastName;
+            if (!(await UserManager.UpdateAsync(user)).Succeeded)
+            {
+                message = "Error: Your profile could not be saved. Reload the page and try again.";
+                return;
             }
         }
 
         await SignInManager.RefreshSignInAsync(user);
-        RedirectManager.RedirectToCurrentPageWithStatus("Your profile has been updated", HttpContext);
+        RedirectManager.RedirectToCurrentPageWithStatus("Your profile has been updated.", HttpContext);
     }
 
-    private sealed class InputModel
+    private async Task SavePhoneAsync()
     {
-        [Phone]
-        [Display(Name = "Phone number")]
-        public string? PhoneNumber { get; set; }
+        var phone = string.IsNullOrWhiteSpace(Contact!.PhoneNumber) ? null : Contact.PhoneNumber.Trim();
+        if (!string.Equals(phone, user.PhoneNumber, StringComparison.Ordinal) &&
+            !(await UserManager.SetPhoneNumberAsync(user, phone)).Succeeded)
+        {
+            message = "Error: Your phone number could not be saved.";
+            return;
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToCurrentPageWithStatus("Your phone number has been updated.", HttpContext);
+    }
+
+    private sealed class ProfileInput
+    {
+        [Required, StringLength(100), Display(Name = "First name")] public string FirstName { get; set; } = "";
+        [Required, StringLength(100), Display(Name = "Last name")] public string LastName { get; set; } = "";
+        [StringLength(50, MinimumLength = 3), Display(Name = "Gamer tag")] public string? GamerTag { get; set; }
+    }
+
+    private sealed class PhoneInput
+    {
+        [Phone, StringLength(50), Display(Name = "Phone number")] public string? PhoneNumber { get; set; }
     }
 }

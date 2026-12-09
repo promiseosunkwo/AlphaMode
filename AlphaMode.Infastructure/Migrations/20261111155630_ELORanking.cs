@@ -14,8 +14,7 @@ namespace AlphaMode.Infastructure.Migrations
                 name: "IX_FootballRatingHistories_GameId",
                 table: "FootballRatingHistories");
 
-            migrationBuilder.DropSequence(
-                name: "FootballRatingSequence");
+            migrationBuilder.Sql("DROP SEQUENCE IF EXISTS [dbo].[FootballRatingSequence];");
         }
 
         /// <inheritdoc />

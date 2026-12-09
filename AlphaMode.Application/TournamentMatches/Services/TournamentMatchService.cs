@@ -4,6 +4,7 @@ using AlphaMode.Application.FootballRankings.Interfaces;
 using AlphaMode.Application.TournamentMatches.DTOs;
 using AlphaMode.Application.TournamentMatches.Interfaces;
 using AlphaMode.Application.TournamentMatches.Requests;
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Domain.Entities;
 using AlphaMode.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -18,16 +19,18 @@ public class TournamentMatchService : ITournamentMatchService
     private readonly IApplicationTransaction _transaction;
     private readonly ITournamentStandingService _standingService;
     private readonly IFootballRatingService _ratingService;
+    private readonly QualificationCompetition? _qualification;
 
     public TournamentMatchService(IApplicationDbContext context, IMatchResultProcessor resultProcessor,
         IApplicationTransaction transaction, ITournamentStandingService standingService,
-        IFootballRatingService ratingService)
+        IFootballRatingService ratingService, QualificationCompetition? qualification = null)
     {
         _context = context;
         _resultProcessor = resultProcessor;
         _transaction = transaction;
         _standingService = standingService;
         _ratingService = ratingService;
+        _qualification = qualification;
     }
 
 
@@ -63,7 +66,7 @@ public class TournamentMatchService : ITournamentMatchService
         // Sequential query because we're using one scoped DbContext.
         var matches = await _context.Matches
                 .AsNoTracking()
-                .Where(x => x.TournamentId == tournamentId)
+                .Where(x => x.TournamentId == tournamentId && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null))
                 .OrderBy(x => x.RoundNumber)
                 .ThenBy(x => x.MatchWeek)
                 .ThenBy(x => x.CreatedDate)
@@ -73,6 +76,7 @@ public class TournamentMatchService : ITournamentMatchService
                         Id = x.Id,
 
                         TournamentId = x.TournamentId!.Value,
+                        IsQualification = x.QualificationStageId != null,
 
                         TournamentName = x.Tournament.Name,
 
@@ -167,13 +171,14 @@ public class TournamentMatchService : ITournamentMatchService
 
         var match = await _context.Matches
                 .AsNoTracking()
-                .Where(x => x.Id == matchId)
+                .Where(x => x.Id == matchId && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null))
                 .Select(x =>
                     new MatchDetailsDto
                     {
                         Id = x.Id,
 
                         TournamentId = x.TournamentId!.Value,
+                        IsQualification = x.QualificationStageId != null,
 
                         TournamentName = x.Tournament.Name,
 
@@ -236,6 +241,9 @@ public class TournamentMatchService : ITournamentMatchService
 
     public async Task<Result> ScheduleAsync(ScheduleMatchRequest request, CancellationToken cancellationToken = default)
     {
+        if (_qualification is not null && await _qualification.ScheduleAsync(request, cancellationToken) is { } qualificationResult)
+            return qualificationResult;
+
         if (request.MatchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -252,7 +260,7 @@ public class TournamentMatchService : ITournamentMatchService
                     x => x.Id == request.MatchId,
                     cancellationToken);
 
-        if (match is null)
+        if (match is null || match.QualificationStageId.HasValue)
         {
             return Result.Failure("Match was not found.");
         }
@@ -288,6 +296,9 @@ public class TournamentMatchService : ITournamentMatchService
 
     public async Task<Result> StartAsync(Guid matchId, CancellationToken cancellationToken = default)
     {
+        if (_qualification is not null && await _qualification.StartAsync(matchId, cancellationToken) is { } qualificationResult)
+            return qualificationResult;
+
         if (matchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -295,7 +306,7 @@ public class TournamentMatchService : ITournamentMatchService
 
         var match = await _context.Matches.FirstOrDefaultAsync(x => x.Id == matchId, cancellationToken);
 
-        if (match is null)
+        if (match is null || match.QualificationStageId.HasValue)
         {
             return Result.Failure("Match was not found.");
         }
@@ -337,6 +348,9 @@ public class TournamentMatchService : ITournamentMatchService
 
     public async Task<Result> SubmitResultAsync(SubmitMatchResultRequest request, CancellationToken cancellationToken = default)
     {
+        if (_qualification is not null && await _qualification.SubmitAsync(request, cancellationToken) is { } qualificationResult)
+            return qualificationResult;
+
         if (request.MatchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -357,7 +371,7 @@ public class TournamentMatchService : ITournamentMatchService
                 .Include(x => x.PlayerTwo)
                 .FirstOrDefaultAsync(x => x.Id == request.MatchId, ct);
 
-            if (match is null)
+            if (match is null || match.QualificationStageId.HasValue)
             {
                 return Result.Failure("Match could not be found.");
             }
@@ -585,6 +599,9 @@ public class TournamentMatchService : ITournamentMatchService
 
     public async Task<Result> CorrectResultAsync(CorrectMatchResultRequest request, CancellationToken cancellationToken = default)
     {
+        if (_qualification is not null && await _qualification.CorrectAsync(request, cancellationToken) is { } qualificationResult)
+            return qualificationResult;
+
         if (request.MatchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -612,7 +629,7 @@ public class TournamentMatchService : ITournamentMatchService
 
 
 
-            if (match is null)
+            if (match is null || match.QualificationStageId.HasValue)
             {
                 return Result.Failure("Match could not be found.");
             }
@@ -875,6 +892,9 @@ public class TournamentMatchService : ITournamentMatchService
     //Match Fortfiture
     public async Task<Result> ForfeitMatchAsync(ForfeitMatchRequest request, CancellationToken cancellationToken = default)
     {
+        if (_qualification is not null && await _qualification.ForfeitAsync(request, cancellationToken) is { } qualificationResult)
+            return qualificationResult;
+
         if (request.MatchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -889,7 +909,7 @@ public class TournamentMatchService : ITournamentMatchService
                 .Include(x => x.PlayerTwo)
                 .FirstOrDefaultAsync(x => x.Id == request.MatchId, ct);
 
-            if (match is null)
+            if (match is null || match.QualificationStageId.HasValue)
             {
                 return Result.Failure("Match could not be found.");
             }

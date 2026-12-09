@@ -1,0 +1,17 @@
+.fixture-matchweek {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-top: 1rem;
+}
+.fixture-matchweek select {
+    max-width: 100%;
+    min-height: 2.5rem;
+    padding: .35rem .65rem;
+    border: 1px solid #545e73;
+    border-radius: .5rem;
+    background: #151a24;
+    color: #e5ebf5;
+}
+.fixture-matchweek select:focus-visible { outline: 2px solid #a995ff; outline-offset: 2px; }

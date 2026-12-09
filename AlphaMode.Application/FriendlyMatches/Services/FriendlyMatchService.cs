@@ -15,14 +15,13 @@ public sealed class FriendlyMatchService : IFriendlyMatchService
 
     public FriendlyMatchService(IApplicationDbContext context) => _context = context;
 
-    public async Task<Result<IReadOnlyList<FriendlyMatchDto>>> GetAllAsync(CancellationToken cancellationToken = default)
+    public Task<PagedResult<FriendlyMatchDto>> GetPageAsync(MatchStatus? status, int page, int pageSize,
+        CancellationToken cancellationToken = default)
     {
-        var matches = await FriendlyQuery()
-            .OrderByDescending(x => x.ScheduledAt ?? x.CreatedDate)
-            .Select(Project())
-            .ToListAsync(cancellationToken);
-
-        return Result<IReadOnlyList<FriendlyMatchDto>>.Success(matches);
+        var query = FriendlyQuery();
+        if (status.HasValue) query = query.Where(x => x.Status == status.Value);
+        return MatchPaging.ReadAsync(query.OrderByDescending(x => x.ScheduledAt ?? x.CreatedDate)
+            .ThenBy(x => x.Id).Select(Project()), page, pageSize, cancellationToken);
     }
 
     public async Task<Result<IReadOnlyList<FriendlyMatchDto>>> GetForUserAsync(string userId, CancellationToken cancellationToken = default)

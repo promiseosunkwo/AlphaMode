@@ -16,11 +16,11 @@
 @using AlphaMode.Services
 
 
-@inject ITournamentLifecycleService LifecycleService
 @inject NavigationManager Navigation
 @inject ITournamentService TournamentService
-@inject IGameService GameService
+@inject AlphaMode.Application.Tournaments.Services.QualificationOptions Qualification
 @inject ToastService Toast
+@inject ILogger<AdminTournament> Logger
 
 @layout AdminLayout
 
@@ -54,12 +54,12 @@
 
             <input placeholder="Search tournaments…"
                    @bind="query"
-                   @bind:event="oninput" />
+                   @bind:event="oninput" @bind:after="FilterTournamentsAsync" />
 
         </label>
 
 
-        <select @bind="statusFilter">
+        <select @bind="statusFilter" @bind:after="FilterTournamentsAsync">
 
             <option value="All">
                 All statuses
@@ -75,7 +75,7 @@
         </select>
 
 
-        <span class="adm-result-count">@FilteredTournaments.Count() results</span>
+        <span class="adm-result-count">@tournaments.TotalCount results</span>
 
     </div>
 
@@ -89,7 +89,7 @@
     {
         <PortalSkeleton Label="Loading tournaments" Rows="6" Columns="6" />
     }
-    else if (hasLoadedResults && !FilteredTournaments.Any())
+    else if (hasLoadedResults && tournaments.TotalCount == 0)
     {
         <div class="adm-empty-state">
 
@@ -125,7 +125,7 @@
 
                 <tbody>
 
-                    @foreach (var tournament in FilteredTournaments)
+                    @foreach (var tournament in tournaments.Items)
                     {
                         <tr @key="tournament.Id">
 
@@ -150,13 +150,15 @@
                             <td>
                                 <div class="adm-registration-cell">
 
-                                    <div class="adm-progress">
-                                        <span style="@GetRegistrationProgressStyle(tournament)">
-                                        </span>
-                                    </div>
+                                    @if (tournament.EntryMode == TournamentEntryMode.DirectEntry)
+                                    {
+                                        <div class="adm-progress"><span style="@GetRegistrationProgressStyle(tournament)"></span></div>
+                                    }
 
                                     <small>
-                                        @tournament.RegisteredPlayers / @tournament.MaxPlayers players
+                                        @(tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers
+                                            ? $"{tournament.RegisteredPlayers} registered · uncapped"
+                                            : $"{tournament.RegisteredPlayers} / {tournament.MaxPlayers} players")
                                     </small>
 
                                 </div>
@@ -287,6 +289,9 @@
             </table>
 
         </div>
+        <Pagination CurrentPage="tournaments.Page" CurrentPageChanged="ChangeTournamentPageAsync"
+                    PageSize="TournamentPageSize" TotalItems="tournaments.TotalCount" IsBusy="isLoading"
+                    AriaLabel="Admin tournament pages" />
     }
 
 </section>
@@ -302,6 +307,25 @@
     <ChildContent>
 
             <div class="adm-form-grid">
+
+                @if (Qualification.Enabled)
+                {
+                    <label class="span-2">
+                        Entry mode
+                        <InputSelect id="tournament-entry-mode" @bind-Value="model.EntryMode" disabled="@isEditing">
+                            <option value="@TournamentEntryMode.DirectEntry">Direct entry</option>
+                            <option value="@TournamentEntryMode.TournamentWithQualifiers">Tournament with qualifiers</option>
+                        </InputSelect>
+                    </label>
+                }
+
+                @if (model.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                {
+                    <div class="span-2 qualification-summary">
+                        <QualificationFacts />
+                        <p>Set the mandatory check-in window in UTC and choose Single Elimination as the championship format.</p>
+                    </div>
+                }
 
                 <label class="span-2"> Tournament name
 
@@ -407,15 +431,29 @@
                 </label>
 
 
-                <label>
-
-                    Maximum players
-
-                    <InputNumber @bind-Value="model.MaxPlayers" />
-
-                    <ValidationMessage For="@(() => model.MaxPlayers)" />
-
-                </label>
+                @if (model.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                {
+                    <label>
+                        Check-in opens (UTC)
+                        <InputDate id="tournament-check-in-opens" @bind-Value="model.CheckInOpensUtc" Type="InputDateType.DateTimeLocal" class="adm-input" />
+                    </label>
+                    <label>
+                        Check-in closes (UTC)
+                        <InputDate id="tournament-check-in-closes" @bind-Value="model.CheckInClosesUtc" Type="InputDateType.DateTimeLocal" class="adm-input" />
+                    </label>
+                    <label>
+                        Championship places
+                        <InputNumber id="tournament-finalist-count" @bind-Value="model.FinalistCount" min="2" />
+                    </label>
+                }
+                else
+                {
+                    <label>
+                        Maximum players
+                        <InputNumber id="tournament-max-players" @bind-Value="model.MaxPlayers" />
+                        <ValidationMessage For="@(() => model.MaxPlayers)" />
+                    </label>
+                }
 
 
                 <label>
@@ -566,7 +604,10 @@
     // DATA
     // =======================================================
 
-    private IReadOnlyList<TournamentDto> tournaments = [];
+    private const int TournamentPageSize = 20;
+    private readonly ReadVersion tournamentReads = new();
+    private PagedResult<TournamentDto> tournaments = new();
+    private int tournamentPage = 1;
 
     private IReadOnlyList<GameDto> activeGames = [];
 
@@ -646,25 +687,6 @@
     // FILTERING
     // =======================================================
 
-    private IEnumerable<TournamentDto> FilteredTournaments => tournaments.Where(tournament => (statusFilter == "All" || tournament.Status.ToString() == statusFilter)
-            &&
-            (
-                string.IsNullOrWhiteSpace(query)
-                ||
-                tournament.Name.Contains(
-                    query,
-                    StringComparison.OrdinalIgnoreCase)
-                ||
-                tournament.GameName.Contains(
-                    query,
-                    StringComparison.OrdinalIgnoreCase)
-            ));
-
-
-    // =======================================================
-    // INITIALIZATION
-    // =======================================================
-
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
@@ -674,64 +696,68 @@
     }
 
 
-    private async Task LoadPageAsync()
+    private Task LoadPageAsync() => ReadTournamentsAsync(loadGames: true);
+
+    private Task LoadTournamentsAsync() => ReadTournamentsAsync();
+
+    private Task FilterTournamentsAsync()
     {
+        tournamentPage = 1;
+        return ReadTournamentsAsync();
+    }
+
+    private Task ChangeTournamentPageAsync(int page)
+    {
+        tournamentPage = page;
+        return ReadTournamentsAsync();
+    }
+
+    private async Task ReadTournamentsAsync(bool loadGames = false)
+    {
+        var request = tournamentReads.Begin();
         isLoading = true;
         loadError = null;
-
         try
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<ITournamentService>();
-            // Load tournaments first
-            var tournamentResult = await reader.GetAllAsync();
-
-            if (!tournamentResult.Succeeded)
+            TournamentStatus? status = Enum.TryParse<TournamentStatus>(statusFilter, out var selected) ? selected : null;
+            var result = await reader.GetPageAsync(tournamentPage, TournamentPageSize, publicOnly: false, status: status, search: query);
+            if (tournamentReads.IsCurrent(request))
             {
-
-                loadError = "Unable to load tournaments.";
+                if (result.Succeeded && result.Value is not null)
+                {
+                    hasLoadedResults = true;
+                    tournaments = result.Value;
+                    tournamentPage = tournaments.Page;
+                }
+                else
+                {
+                    loadError = result.Error ?? "Unable to load tournaments.";
+                }
             }
-            else
+
+            if (loadGames)
             {
-                hasLoadedResults = true;
-                tournaments = tournamentResult.Value ?? [];
-            }
-
-
-            // Then load active games
-            var gameResult = await scope.ServiceProvider.GetRequiredService<IGameService>().GetActiveAsync();
-
-            if (!gameResult.Succeeded)
-            {
-                activeGames = [];
-
-                loadError = "Unable to load tournaments.";
-            }
-            else
-            {
-                activeGames = gameResult.Value ?? [];
+                var games = await scope.ServiceProvider.GetRequiredService<IGameService>().GetActiveAsync();
+                if (games.Succeeded)
+                    activeGames = games.Value ?? [];
+                else if (tournamentReads.IsCurrent(request))
+                    loadError ??= "Unable to load active games.";
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            activeGames = [];
-
-            // Console.WriteLine(
-            //     $"Error loading tournament page: {ex}");
-
-            loadError = "Unable to load tournaments.";
+            Logger.LogWarning(ex, "Unable to load admin tournaments");
+            if (tournamentReads.IsCurrent(request))
+                loadError = "Unable to load tournaments.";
         }
         finally
         {
-            isLoading = false;
+            if (tournamentReads.IsCurrent(request))
+                isLoading = false;
         }
     }
-
-
-    // =======================================================
-    // CREATE
-    // =======================================================
-
 
     private void OpenCreateModal()
     {
@@ -783,6 +809,10 @@
             RegistrationOpenDate = tournament.RegistrationOpenDate,
             RegistrationDeadline = tournament.RegistrationDeadline,
             MaxPlayers = tournament.MaxPlayers,
+            EntryMode = tournament.EntryMode,
+            CheckInOpensUtc = tournament.CheckInOpensUtc,
+            CheckInClosesUtc = tournament.CheckInClosesUtc,
+            FinalistCount = tournament.FinalistCount ?? AlphaMode.Domain.Entities.TournamentStage.DefaultFinalistCount,
             EntryFee = tournament.EntryFee,
             Legs = tournament.Legs,
             PointsForWin = tournament.PointsForWin,
@@ -855,6 +885,10 @@
                     EndDate = model.EndDate,
 
                     MaxPlayers = model.MaxPlayers,
+                    EntryMode = model.EntryMode,
+                    CheckInOpensUtc = model.CheckInOpensUtc,
+                    CheckInClosesUtc = model.CheckInClosesUtc,
+                    FinalistCount = model.FinalistCount,
 
                     EntryFee = model.EntryFee,
 
@@ -872,7 +906,9 @@
                 };
 
 
-            var result = await TournamentService.CreateAsync(request);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var writer = scope.ServiceProvider.GetRequiredService<ITournamentService>();
+            var result = await writer.CreateAsync(request);
 
 
             if (!result.Succeeded)
@@ -929,6 +965,10 @@
                     RegistrationDeadline = model.RegistrationDeadline,
 
                     MaxPlayers = model.MaxPlayers,
+                    EntryMode = model.EntryMode,
+                    CheckInOpensUtc = model.CheckInOpensUtc,
+                    CheckInClosesUtc = model.CheckInClosesUtc,
+                    FinalistCount = model.FinalistCount,
 
                     EntryFee = model.EntryFee,
 
@@ -946,7 +986,9 @@
                 };
 
 
-            var result = await TournamentService.UpdateAsync(request);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var writer = scope.ServiceProvider.GetRequiredService<ITournamentService>();
+            var result = await writer.UpdateAsync(request);
 
 
             if (!result.Succeeded)
@@ -1062,30 +1104,6 @@
     // RELOAD TOURNAMENTS
     // =======================================================
 
-    private async Task LoadTournamentsAsync()
-    {
-        try
-        {
-            var result = await TournamentService.GetAllAsync();
-
-
-            if (!result.Succeeded)
-            {
-                Toast.Error(result.Error ?? "Unable to reload tournaments.");
-
-                return;
-            }
-
-
-            tournaments = result.Value ?? [];
-        }
-        catch (Exception)
-        {
-            Toast.Error("Something went wrong while refreshing tournaments.");
-        }
-    }
-
-    // =======================================================
     // MODAL
     // =======================================================
 
@@ -1274,12 +1292,14 @@
         {
             Result result;
 
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var lifecycle = scope.ServiceProvider.GetRequiredService<ITournamentLifecycleService>();
             switch (pendingLifecycleAction)
             {
                 case TournamentLifecycleAction.Publish:
 
                     result =
-                        await LifecycleService.PublishAsync(
+                        await lifecycle.PublishAsync(
                             selectedLifecycleTournament.Id);
 
                     break;
@@ -1287,7 +1307,7 @@
                 case TournamentLifecycleAction.Start:
 
                     result =
-                        await LifecycleService.StartAsync(
+                        await lifecycle.StartAsync(
                             selectedLifecycleTournament.Id);
 
                     break;
@@ -1295,7 +1315,7 @@
                 case TournamentLifecycleAction.Complete:
 
                     result =
-                        await LifecycleService.CompleteAsync(
+                        await lifecycle.CompleteAsync(
                             selectedLifecycleTournament.Id);
 
                     break;
@@ -1303,7 +1323,7 @@
                 case TournamentLifecycleAction.Cancel:
 
                     result =
-                        await LifecycleService.CancelAsync(
+                        await lifecycle.CancelAsync(
                             selectedLifecycleTournament.Id);
 
                     break;

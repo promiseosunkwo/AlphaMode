@@ -80,14 +80,10 @@
 
     private Task LoadTournamentsAsync() => LoadSectionAsync<IReadOnlyList<TournamentDto>>(async token =>
     {
-        var result = await TournamentService.GetAllAsync(token);
-        if (!result.Succeeded) return result;
-
-        return Result<IReadOnlyList<TournamentDto>>.Success((result.Value ?? [])
-            .Where(x => x.Status is not TournamentStatus.Draft and not TournamentStatus.Cancelled)
-            .OrderBy(x => x.Status == TournamentStatus.Live ? 0 : x.Status == TournamentStatus.RegistrationOpen ? 1 : 2)
-            .ThenBy(x => x.StartDate)
-            .Take(3).ToArray());
+        var result = await TournamentService.GetPageAsync(1, 3, publicOnly: true, cancellationToken: token);
+        return result.Succeeded && result.Value is not null
+            ? Result<IReadOnlyList<TournamentDto>>.Success(result.Value.Items)
+            : Result<IReadOnlyList<TournamentDto>>.Failure(result.Error ?? "Unable to load tournaments.");
     }, result => data.Tournaments = result, "featured tournaments");
 
     private Task LoadGamesAsync() => LoadSectionAsync<IReadOnlyList<GameDto>>(async token =>
@@ -98,13 +94,10 @@
 
     private Task LoadMatchesAsync() => LoadSectionAsync<HomeMatches>(async token =>
     {
-        var result = await DashboardService.GetPublicTournamentMatchesAsync(token);
-        if (!result.Succeeded) return Result<HomeMatches>.Failure("Match results are unavailable.");
-
-        var matches = result.Value ?? [];
-        var recent = matches.Where(x => x.Status == MatchStatus.Completed)
-            .OrderByDescending(x => x.ScheduledAt).Take(3).ToArray();
-        return Result<HomeMatches>.Success(new(matches.FirstOrDefault(x => x.Status == MatchStatus.Live)
+        var current = await DashboardService.GetPublicTournamentMatchesAsync(MatchListFilter.LiveAndCompleted, 1, 10, token);
+        var completed = await DashboardService.GetPublicTournamentMatchesAsync(MatchListFilter.Completed, 1, 10, token);
+        var recent = completed.Items.Take(3).ToArray();
+        return Result<HomeMatches>.Success(new(current.Items.FirstOrDefault(x => x.Status == MatchStatus.Live)
             ?? recent.FirstOrDefault(), recent));
     }, result => data.Matches = result, "recent results");
 

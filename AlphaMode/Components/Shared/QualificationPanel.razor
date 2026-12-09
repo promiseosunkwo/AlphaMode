@@ -1,0 +1,294 @@
+@using System.Security.Claims
+@using AlphaMode.Application.Common.Interfaces
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Domain.Enums
+@using Microsoft.EntityFrameworkCore
+@inject IServiceScopeFactory Scopes
+@inject AuthenticationStateProvider Authentication
+@inject QualificationOptions Options
+@inject QualificationCompetition Competition
+@inject ILogger<QualificationPanel> Logger
+
+<LoadingSection IsLoading="loading" Label="Loading qualification">
+    <ChildContent>
+        @if (loadFailed)
+        {
+            <ErrorState Message="Qualification information could not be loaded." OnRetry="LoadAsync" />
+        }
+        else if (available)
+        {
+            <section class="qualification-panel @(Personal ? "qualification-panel-player" : null)">
+                <header>
+                    <h2>Knockout qualification</h2>
+                    <p>@finalists of @target championship places confirmed</p>
+                    @if (shortfall is int missing)
+                    {
+                        <p>Qualification is on hold. The stage is short by @missing eligible entrant(s).</p>
+                    }
+                    @if (isFinalist)
+                    {
+                        <strong>You qualified for the championship.</strong>
+                    }
+                </header>
+
+                @if (canManage && rosterLocked && rounds.Count == 0 && finalists == 0)
+                {
+                    <button type="button" class="adm-button primary" disabled="@busy"
+                            @onclick="() => RunAsync(() => Competition.PrepareAsync(TournamentId))">Prepare qualification draw</button>
+                    <p>@eligible eligible locked entrants</p>
+                }
+
+                @if (rounds.Count == 0)
+                {
+                    <p>@(finalists > 0 ? "All finalists qualified directly from the locked roster." : "No qualification rounds are available yet.")</p>
+                }
+                else
+                {
+                    <label>
+                        Qualification round
+                        <select value="@roundId" @onchange="SelectRoundAsync">
+                            @foreach (var round in rounds)
+                            {
+                                <option value="@round.Id">Round @round.Number @(round.Published ? "" : "(prepared)")</option>
+                            }
+                        </select>
+                    </label>
+                    <p>@completedMatches of @totalMatches matches resolved</p>
+                    @if (canManage && rounds.Single(r => r.Id == roundId) is { Published: false })
+                    {
+                        <button type="button" class="adm-button primary" disabled="@busy"
+                                @onclick="() => RunAsync(() => Competition.PublishAsync(TournamentId, roundId))">Publish round</button>
+                    }
+                    @if (canManage)
+                    {
+                        <label>
+                            Reason for eligibility or dispute decision
+                            <textarea maxlength="500" @bind="reason"></textarea>
+                        </label>
+                    }
+                    <ul class="qualification-assignments">
+                        @foreach (var item in assignments.Items)
+                        {
+                            <li @key="item.RegistrationId">
+                                <strong>@item.Player @(item.IsCurrentPlayer ? "(you)" : "")</strong>
+                                <span>@Outcome(item)</span>
+                                @if (item.Opponent is not null)
+                                {
+                                    <span>vs @item.Opponent</span>
+                                }
+                                @if (item.Score is not null)
+                                {
+                                    <span>@item.Score</span>
+                                }
+                                @if (canManage && finalists == 0)
+                                {
+                                    <div class="qualification-actions">
+                                        @if (!item.Excluded)
+                                        {
+                                            <button type="button" class="adm-button secondary" disabled="@busy"
+                                                    @onclick="() => RunAsync(() => Competition.ExcludeAsync(TournamentId, item.RegistrationId, false, reason))">Record withdrawal</button>
+                                            <button type="button" class="adm-button secondary" disabled="@busy"
+                                                    @onclick="() => RunAsync(() => Competition.ExcludeAsync(TournamentId, item.RegistrationId, true, reason))">Disqualify</button>
+                                        }
+                                        @if (item.MatchId is Guid matchId && item.MatchSide == 1 && rounds.Single(r => r.Id == roundId).Published)
+                                        {
+                                            <button type="button" class="adm-button secondary" disabled="@busy"
+                                                    @onclick="() => RunAsync(() => Competition.SetDisputeAsync(matchId, reason, item.Disputed))">
+                                                @(item.Disputed ? "Resolve dispute" : "Flag dispute")
+                                            </button>
+                                        }
+                                    </div>
+                                }
+                            </li>
+                        }
+                    </ul>
+                    <Pagination CurrentPage="assignments.Page" CurrentPageChanged="ChangePageAsync" PageSize="assignments.PageSize"
+                                TotalItems="assignments.TotalCount" />
+                }
+                @if (message is not null)
+                {
+                    <p role="status">@message</p>
+                }
+            </section>
+        }
+    </ChildContent>
+</LoadingSection>
+
+@code {
+    [Parameter] public Guid TournamentId { get; set; }
+    [Parameter] public bool Management { get; set; }
+    [Parameter] public bool Personal { get; set; }
+    [Parameter] public int RefreshVersion { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private bool available, loading, loadFailed, busy, canManage, rosterLocked, isFinalist;
+    private int target, finalists, eligible, page = 1, totalMatches, completedMatches;
+    private int? shortfall;
+    private string reason = string.Empty;
+    private string? message;
+    private Guid roundId;
+    private Guid loadedTournament;
+    private int loadedVersion;
+    private List<RoundSummary> rounds = [];
+    private PagedResult<Assignment> assignments = new();
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (loadedTournament != TournamentId)
+        {
+            loadedTournament = TournamentId;
+            roundId = Guid.Empty;
+            page = 1;
+        }
+        else if (loadedVersion == RefreshVersion)
+        {
+            return Task.CompletedTask;
+        }
+        loadedVersion = RefreshVersion;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!Options.Enabled)
+            return;
+        loading = true;
+        loadFailed = false;
+        try
+        {
+            var user = (await Authentication.GetAuthenticationStateAsync()).User;
+            var userId = Personal ? user.FindFirstValue(ClaimTypes.NameIdentifier) : null;
+            canManage = Management && user.IsInRole("Admin");
+            await using var scope = Scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var stage = await db.TournamentStages.AsNoTracking().Where(s => s.TournamentId == TournamentId &&
+                    s.Kind == TournamentStageKind.Qualification &&
+                    (canManage || (s.Tournament.Status != TournamentStatus.Draft && s.Tournament.Status != TournamentStatus.Cancelled)))
+                .Select(s => new { s.Id, s.RosterLockedAtUtc, s.QualificationShortfall })
+                .SingleOrDefaultAsync();
+            available = stage is not null;
+            if (stage is null)
+                return;
+            rosterLocked = stage.RosterLockedAtUtc.HasValue;
+            var summary = await db.TournamentStages.AsNoTracking()
+                .Where(s => s.TournamentId == TournamentId && s.Kind == TournamentStageKind.Championship)
+                .Select(s => new
+                {
+                    s.RequiredEntrants, Count = s.Participants.Count,
+                    Personal = userId != null && s.Participants.Any(p => p.Registration.Player.UserId == userId)
+                }).SingleAsync();
+            target = summary.RequiredEntrants.GetValueOrDefault();
+            finalists = summary.Count;
+            isFinalist = summary.Personal;
+            eligible = canManage ? await db.TournamentStageParticipants.CountAsync(p => p.StageId == stage.Id &&
+                !db.QualificationExclusions.Any(e => e.StageId == stage.Id && e.RegistrationId == p.RegistrationId)) : 0;
+            rounds = await db.QualificationRounds.AsNoTracking()
+                .Where(r => r.StageId == stage.Id && (canManage || r.PublishedAtUtc != null))
+                .OrderBy(r => r.Number)
+                .Select(r => new RoundSummary(r.Id, r.Number, r.PublishedAtUtc != null)).ToListAsync();
+            shortfall = canManage || rounds.Count > 0 ? stage.QualificationShortfall : null;
+            if (rounds.Count == 0)
+                return;
+            if (!rounds.Any(r => r.Id == roundId))
+                roundId = rounds[^1].Id;
+
+            var fixtures = db.Matches.AsNoTracking().Where(m => m.QualificationRoundId == roundId);
+            totalMatches = await fixtures.CountAsync();
+            completedMatches = await fixtures.CountAsync(m => m.Status == MatchStatus.Completed);
+
+            var query = db.QualificationAssignments.AsNoTracking().Where(a => a.RoundId == roundId &&
+                (!Personal || userId != null && a.Participant.Registration.Player.UserId == userId));
+            var count = await query.CountAsync();
+            const int pageSize = 20;
+            page = Math.Clamp(page, 1, Math.Max(1, (count + pageSize - 1) / pageSize));
+            var data = await query.OrderBy(a => a.Position).ThenBy(a => a.RegistrationId)
+                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(a => new
+                {
+                    a.RegistrationId, a.MatchId, a.MatchSide, Player = a.Participant.Registration.Player.GamerTag,
+                    IsCurrent = userId != null && a.Participant.Registration.Player.UserId == userId,
+                    IsAway = a.Match != null && a.Match.PlayerTwoId == a.Participant.Registration.PlayerId,
+                    Opponent = a.Match == null ? null : a.MatchSide == 1 ? a.Match.PlayerTwo!.GamerTag : a.Match.PlayerOne!.GamerTag,
+                    Status = a.Match == null ? (MatchStatus?)null : a.Match.Status,
+                    ResultType = a.Match == null ? (MatchResultType?)null : a.Match.ResultType,
+                    Winner = a.Match != null && a.Match.WinnerId == a.Participant.Registration.PlayerId,
+                    Disputed = a.Match != null && a.Match.QualificationDispute != null,
+                    Excluded = db.QualificationExclusions.Any(e => e.StageId == a.StageId && e.RegistrationId == a.RegistrationId),
+                    One = a.Match != null && a.Match.Score != null ? (int?)a.Match.Score.PlayerOneScore : null,
+                    Two = a.Match != null && a.Match.Score != null ? (int?)a.Match.Score.PlayerTwoScore : null
+                }).ToListAsync();
+            assignments = PagedResult<Assignment>.Create(data.Select(a => new Assignment(a.RegistrationId, a.MatchId,
+                a.MatchSide, a.Player, a.IsCurrent, a.Opponent, a.Status, a.Winner, a.Disputed, a.Excluded,
+                a.Status == MatchStatus.Completed && a.ResultType == MatchResultType.Played &&
+                    a.One is int home && a.Two is int away
+                    ? FormatScore(home, away, a.IsCurrent && a.IsAway)
+                    : null)).ToList(), page, pageSize, count);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not load qualification for tournament {TournamentId}", TournamentId);
+            loadFailed = true;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private Task ChangePageAsync(int value)
+    {
+        page = value;
+        return LoadAsync();
+    }
+
+    private Task SelectRoundAsync(ChangeEventArgs args)
+    {
+        if (!Guid.TryParse(args.Value?.ToString(), out var selected) || !rounds.Any(r => r.Id == selected))
+            return Task.CompletedTask;
+        roundId = selected;
+        page = 1;
+        return LoadAsync();
+    }
+
+    private async Task RunAsync(Func<Task<Result>> command)
+    {
+        if (busy || !canManage)
+            return;
+        busy = true;
+        try
+        {
+            var result = await command();
+            message = result.Succeeded ? result.Message ?? "Qualification updated." : result.Error;
+            await LoadAsync();
+            if (result.Succeeded)
+                await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Qualification command failed for tournament {TournamentId}", TournamentId);
+            message = "The command could not be completed. Reload qualification before retrying.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string FormatScore(int home, int away, bool awayFirst) =>
+        awayFirst ? $"{away}–{home}" : $"{home}–{away}";
+
+    private static string Outcome(Assignment item) => item switch
+    {
+        { Disputed: true } => "Under review",
+        { Excluded: true } => "Removed from qualification",
+        { MatchId: null } => "Bye · advances",
+        { Status: MatchStatus.Completed, Winner: true } => "Advanced",
+        { Status: MatchStatus.Completed } => "Did not advance",
+        _ => item.Status?.ToString() ?? string.Empty
+    };
+
+    private sealed record RoundSummary(Guid Id, int Number, bool Published);
+    private sealed record Assignment(Guid RegistrationId, Guid? MatchId, int? MatchSide, string Player, bool IsCurrentPlayer,
+        string? Opponent, MatchStatus? Status, bool Winner, bool Disputed, bool Excluded, string? Score);
+}

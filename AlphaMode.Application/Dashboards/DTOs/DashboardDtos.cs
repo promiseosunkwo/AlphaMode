@@ -1,4 +1,5 @@
 using AlphaMode.Domain.Enums;
+using AlphaMode.Application.FootballRankings.DTOs;
 
 namespace AlphaMode.Application.Dashboards.DTOs;
 
@@ -30,6 +31,10 @@ public sealed class UserMatchDto
     public Guid? PlayerTwoId { get; init; }
     public Guid? WinnerId { get; init; }
     public int RoundNumber { get; init; }
+    public int? MatchWeek { get; init; }
+    public MatchResultType ResultType { get; init; }
+    public int? PlayerOnePenaltyScore { get; init; }
+    public int? PlayerTwoPenaltyScore { get; init; }
     public MatchStatus Status { get; init; }
     public DateTime? ScheduledAt { get; init; }
     public int? PlayerOneScore { get; init; }
@@ -58,11 +63,11 @@ public sealed class UserNotificationDto
     public DateTime CreatedAt { get; init; }
 }
 
-public sealed class UserFixturesDto
-{
-    public IReadOnlyList<UserTournamentSummaryDto> Tournaments { get; init; } = [];
-    public IReadOnlyList<UserMatchDto> Matches { get; init; } = [];
-}
+public enum MatchListFilter { All, Upcoming, Completed, LiveAndCompleted }
+
+public sealed record PlayerProfileDto(
+    string DisplayName, string GamerTag, string? Email, bool HasPlayer,
+    int CompletedMatches, int Wins, int TournamentRegistrations, IReadOnlyList<ProfileRatingDto> Ratings);
 
 public sealed class AdminDashboardDto
 {

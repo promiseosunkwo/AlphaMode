@@ -1,4 +1,5 @@
 using AlphaMode.Application;
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.BackgroundServices;
 using AlphaMode.Components;
 using AlphaMode.Components.Account;
@@ -37,7 +38,9 @@ builder.Services.AddHostedService<TournamentLifecycleBackgroundService>();
 
 
 // Dependency Injection for Application
+builder.Services.AddSingleton(new QualificationOptions(builder.Configuration.GetValue<bool>(QualificationOptions.ConfigurationKey)));
 builder.Services.AddApplication();
+builder.Services.AddScoped<AlphaMode.Application.Tournaments.Services.IQualificationAdministrator, AlphaMode.Services.QualificationAdministrator>();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 // -------------------------

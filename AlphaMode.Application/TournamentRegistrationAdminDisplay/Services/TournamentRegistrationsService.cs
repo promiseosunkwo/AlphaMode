@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.PlayerTournamentRegistrations.DTOs;
 using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
@@ -10,6 +10,7 @@ using AlphaMode.Application.TournamentRegistrations.Interfaces;
 using AlphaMode.Application.TournamentRegistrations.Requests;
 using AlphaMode.Components.Pages.UserPages;
 using AlphaMode.Domain.Enums;
+using AlphaMode.Application.Tournaments.Services;
 using Microsoft.EntityFrameworkCore;
 using RegistrationEntity = AlphaMode.Domain.Entities.TournamentRegistration; 
 
@@ -25,10 +26,16 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     private readonly IApplicationDbContext _context;
     private readonly ITournamentPlayerRegistrationService _playerRegistrationService;
 
-    public TournamentRegistrationsService(IApplicationDbContext context, ITournamentPlayerRegistrationService playerRegistrationService)
+    private readonly QualificationRosterService _rosters;
+    private readonly QualificationOptions _qualification;
+
+    public TournamentRegistrationsService(IApplicationDbContext context, ITournamentPlayerRegistrationService playerRegistrationService,
+        QualificationRosterService rosters, QualificationOptions qualification)
     {
         _context = context;
         _playerRegistrationService = playerRegistrationService;
+        _rosters = rosters;
+        _qualification = qualification;
     }
 
 
@@ -104,6 +111,7 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
         var items = await query
             .OrderByDescending(x => x.CreatedDate)
+            .ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(x =>
@@ -295,6 +303,9 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result> MarkRegisteredAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Confirm, null, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         var registration = await FindRegistrationAsync(id, cancellationToken);
 
 
@@ -336,6 +347,9 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.CheckIn, null, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         var registration =
             await FindRegistrationAsync(
                 id,
@@ -388,6 +402,9 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Withdraw, null, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         var registration =
             await _context.TournamentRegistrations
                 .FirstOrDefaultAsync(
@@ -428,6 +445,9 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result> CancelAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Cancel, null, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         var registration =
             await _context.TournamentRegistrations
                 .FirstOrDefaultAsync(
@@ -465,6 +485,9 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         DisqualifyRegistrationRequest request,
         CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(request.RegistrationId, QualifyingRegistrationAction.Disqualify, null, request.Reason, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         if (string.IsNullOrWhiteSpace(request.Reason))
         {
             return Result.Failure(
@@ -551,6 +574,7 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
             // Do not show finished/cancelled/archived tournaments
             // in the available competition browser.
             .Where(x =>
+                (_qualification.Enabled || x.EntryMode == TournamentEntryMode.DirectEntry) &&
                 x.EndDate > now &&
                 x.Status != TournamentStatus.Completed &&
                 x.Status != TournamentStatus.Cancelled)
@@ -592,6 +616,7 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
                 Capacity =
                     x.MaxPlayers,
+                EntryMode = x.EntryMode,
 
                 RegisteredPlayers =
                     x.Registrations.Count(r =>
@@ -768,6 +793,10 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                     EntryFee = x.Tournament.EntryFee,
 
                     MaxPlayers = x.Tournament.MaxPlayers,
+                    EntryMode = x.Tournament.EntryMode,
+                    CheckInOpensUtc = x.Tournament.CheckInOpensUtc,
+                    CheckInClosesUtc = x.Tournament.CheckInClosesUtc,
+                    QualificationEnabled = _qualification.Enabled,
 
                     RegisteredPlayers = x.Tournament.Registrations.Count(r => r.Status == TournamentRegistrationStatus.Registered || r.Status == TournamentRegistrationStatus.CheckedIn),
 
@@ -864,6 +893,10 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                     EntryFee = x.Tournament.EntryFee,
 
                     MaxPlayers = x.Tournament.MaxPlayers,
+                    EntryMode = x.Tournament.EntryMode,
+                    CheckInOpensUtc = x.Tournament.CheckInOpensUtc,
+                    CheckInClosesUtc = x.Tournament.CheckInClosesUtc,
+                    QualificationEnabled = _qualification.Enabled,
 
                     RegisteredPlayers = x.Tournament.Registrations.Count(r => r.Status == TournamentRegistrationStatus.Registered || r.Status == TournamentRegistrationStatus.CheckedIn),
 
@@ -890,14 +923,13 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result> PlayerCheckInAsync(Guid registrationId, string userId, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(userId)) return Result.Failure("User account could not be identified.");
+        var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.CheckIn, userId, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         if (registrationId == Guid.Empty)
         {
             return Result.Failure("Tournament registration is required.");
-        }
-
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Result.Failure("User account could not be identified.");
         }
 
         var registration = await _context.TournamentRegistrations
@@ -1043,11 +1075,16 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                     EntryFee = x.EntryFee,
 
                     MaxPlayers = x.MaxPlayers,
+                    EntryMode = x.EntryMode,
+                    CheckInOpensUtc = x.CheckInOpensUtc,
+                    CheckInClosesUtc = x.CheckInClosesUtc,
+                    QualificationEnabled = _qualification.Enabled,
 
                     RegisteredPlayers = x.Registrations.Count(r =>
                             r.Status == TournamentRegistrationStatus.Registered ||
                             r.Status == TournamentRegistrationStatus.CheckedIn),
 
+                    FinalistCount = x.Stages.Where(s => s.Kind == TournamentStageKind.Championship).Select(s => s.RequiredEntrants).FirstOrDefault(),
                     CheckedInPlayers = x.Registrations.Count(r => r.Status == TournamentRegistrationStatus.CheckedIn),
 
                     Legs = x.Legs,
@@ -1078,6 +1115,9 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         {
             return Result<MyTournamentDetailsDto>.Failure("Tournament was not found.");
         }
+
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+            return Result<MyTournamentDetailsDto>.Success(tournament);
 
         var participants = await _context.TournamentRegistrations.AsNoTracking()
                 .Where(x =>
@@ -1111,8 +1151,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
 
 
-    public async Task<Result<AdminTournamentRegisteredParticipantsDto>>GetAdminTournamentParticipantsAsync(
-        Guid tournamentId,
+    public async Task<Result<AdminTournamentRegisteredParticipantsDto>>GetAdminTournamentParticipantsAsync(Guid tournamentId, int page = 1,
+        int pageSize = MatchPaging.DefaultPageSize, string? search = null, TournamentRegistrationStatus? status = null,
         CancellationToken cancellationToken = default)
     {
         if (tournamentId == Guid.Empty)
@@ -1138,7 +1178,18 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                     EndDate = x.EndDate,
 
                     MaxPlayers = x.MaxPlayers,
+                    EntryMode = x.EntryMode,
+                    CheckInOpensUtc = x.CheckInOpensUtc,
+                    CheckInClosesUtc = x.CheckInClosesUtc,
+                    QualificationEnabled = _qualification.Enabled,
 
+                    FinalistCount = x.Stages.Where(s => s.Kind == TournamentStageKind.Championship).Select(s => s.RequiredEntrants).FirstOrDefault(),
+                    RosterLockedAtUtc = x.Stages.Where(s => s.Ordinal == 1 && s.Kind == TournamentStageKind.Qualification)
+                        .Select(s => s.RosterLockedAtUtc).FirstOrDefault(),
+                    RosterCount = x.Stages.Where(s => s.Ordinal == 1 && s.Kind == TournamentStageKind.Qualification)
+                        .SelectMany(s => s.Participants).Count(),
+                    EligibleCheckIns = x.Registrations.Count(r => r.Status == TournamentRegistrationStatus.CheckedIn &&
+                        r.CheckedInAt.HasValue && r.Player.IsActive),
                     TotalRegistrations = x.Registrations.Count(),
 
                     PendingPayment = x.Registrations.Count(r => r.Status == TournamentRegistrationStatus.PendingPayment),
@@ -1160,17 +1211,18 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
             return Result<AdminTournamentRegisteredParticipantsDto>.Failure("Tournament was not found.");
         }
 
-        // Keep this query sequential.
-        // Do not Task.WhenAll() with the tournament query
-        // because this service uses a scoped DbContext.
-        var participants =
-            await _context.TournamentRegistrations.AsNoTracking().Where(x => x.TournamentId == tournamentId)
-                .OrderBy(x => x.Status)
-                .ThenByDescending(x =>
-                    x.Player.RankingPoints)
-                .ThenBy(x =>
-                    x.Player.GamerTag)
-                .Select(x =>
+        var query = _context.TournamentRegistrations.AsNoTracking().Where(x => x.TournamentId == tournamentId);
+        if (status.HasValue) query = query.Where(x => x.Status == status.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(x => x.Player.GamerTag.Contains(term) ||
+                (x.Player.User.FirstName + " " + x.Player.User.LastName).Contains(term) ||
+                (x.Player.User.Email != null && x.Player.User.Email.Contains(term)));
+        }
+        var rows = query.OrderBy(x => x.Status).ThenByDescending(x => x.Player.RankingPoints)
+            .ThenBy(x => x.Player.GamerTag).ThenBy(x => x.Id)
+            .Select(x =>
                     new AdminTournamentRegisteredParticipantDto
                     {
                         RegistrationId = x.Id,
@@ -1198,13 +1250,12 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                         DisqualifiedAt = x.DisqualifiedAt,
 
                         DisqualificationReason = x.DisqualificationReason
-                    })
-                .ToListAsync(cancellationToken);
-
+                    });
+        var participants = await MatchPaging.ReadAsync(rows, page, pageSize, cancellationToken);
         return Result<AdminTournamentRegisteredParticipantsDto>.Success(new AdminTournamentRegisteredParticipantsDto
                 {
                     Tournament = tournament,
-                    Participants = participants
+                    ParticipantPage = participants
                 });
     }
 

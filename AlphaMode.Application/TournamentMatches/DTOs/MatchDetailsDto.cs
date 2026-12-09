@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.TournamentMatches.DTOs;
 
@@ -7,6 +7,7 @@ public class MatchDetailsDto
     public Guid Id { get; set; }
 
     public Guid TournamentId { get; set; }
+    public bool IsQualification { get; set; }
 
     public string TournamentName { get; set; } = string.Empty;
 

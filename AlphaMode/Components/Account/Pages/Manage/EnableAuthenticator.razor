@@ -1,16 +1,16 @@
-﻿@page "/Account/Manage/EnableAuthenticator"
+@page "/Account/Manage/EnableAuthenticator"
 
 @using System.ComponentModel.DataAnnotations
-@using System.Globalization
+
 @using System.Text
-@using System.Text.Encodings.Web
+
 @using AlphaMode.Components.Account
 @using AlphaMode.Domain.Identity
 @using Microsoft.AspNetCore.Identity
 
 @inject UserManager<ApplicationUser> UserManager
 @inject IdentityUserAccessor UserAccessor
-@inject UrlEncoder UrlEncoder
+
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<EnableAuthenticator> Logger
 
@@ -38,14 +38,13 @@ else
                 </p>
             </li>
             <li>
-                <p>Scan the QR Code or enter this key <kbd>@sharedKey</kbd> into your two factor authenticator app. Spaces and casing do not matter.</p>
-                <div class="alert alert-info">Learn how to <a href="https://go.microsoft.com/fwlink/?Linkid=852423">enable QR code generation</a>.</div>
-                <div></div>
-                <div data-url="@authenticatorUri"></div>
+                <p>In your authenticator app, choose manual setup for a time-based account and enter this key.</p>
+                <p><kbd>@sharedKey</kbd></p>
+                <p>Keep this key private. Spaces and casing do not matter.</p>
             </li>
             <li>
                 <p>
-                    Once you have scanned the QR code or input the key above, your two factor authentication app will provide you
+                    After you enter the key, your authenticator app will provide you
                     with a unique code. Enter the code in the confirmation box below.
                 </p>
                 <div class="row">
@@ -53,7 +52,7 @@ else
                         <EditForm Model="Input" FormName="send-code" OnValidSubmit="OnValidSubmitAsync" method="post">
                             <DataAnnotationsValidator />
                             <div class="form-floating mb-3">
-                                <InputText @bind-Value="Input.Code" class="form-control" autocomplete="off" placeholder="Please enter the code." />
+                                <input id="code" name="Input.Code" class="form-control" inputmode="numeric" autocomplete="one-time-code" placeholder="Enter the code" required />
                                 <label for="code" class="control-label form-label">Verification Code</label>
                                 <ValidationMessage For="() => Input.Code" class="text-danger" />
                             </div>
@@ -68,12 +67,10 @@ else
 }
 
 @code {
-    private const string AuthenticatorUriFormat = "otpauth://totp/{0}:{1}?secret={2}&issuer={0}&digits=6";
 
     private string? message;
     private ApplicationUser user = default!;
     private string? sharedKey;
-    private string? authenticatorUri;
     private IEnumerable<string>? recoveryCodes;
 
     [CascadingParameter]
@@ -86,7 +83,7 @@ else
     {
         user = await UserAccessor.GetRequiredUserAsync(HttpContext);
 
-        await LoadSharedKeyAndQrCodeUriAsync(user);
+        await LoadSharedKeyAsync(user);
     }
 
     private async Task OnValidSubmitAsync()
@@ -103,7 +100,12 @@ else
             return;
         }
 
-        await UserManager.SetTwoFactorEnabledAsync(user, true);
+        var enableResult = await UserManager.SetTwoFactorEnabledAsync(user, true);
+        if (!enableResult.Succeeded)
+        {
+            message = "Error: Two-factor authentication could not be enabled. Try again.";
+            return;
+        }
         var userId = await UserManager.GetUserIdAsync(user);
         Logger.LogInformation("User with ID '{UserId}' has enabled 2FA with an authenticator app.", userId);
 
@@ -119,7 +121,7 @@ else
         }
     }
 
-    private async ValueTask LoadSharedKeyAndQrCodeUriAsync(ApplicationUser user)
+    private async ValueTask LoadSharedKeyAsync(ApplicationUser user)
     {
         // Load the authenticator key & QR code URI to display on the form
         var unformattedKey = await UserManager.GetAuthenticatorKeyAsync(user);
@@ -129,10 +131,12 @@ else
             unformattedKey = await UserManager.GetAuthenticatorKeyAsync(user);
         }
 
-        sharedKey = FormatKey(unformattedKey!);
-
-        var email = await UserManager.GetEmailAsync(user);
-        authenticatorUri = GenerateQrCodeUri(email!, unformattedKey!);
+        if (string.IsNullOrEmpty(unformattedKey))
+        {
+            message = "Error: An authenticator setup key could not be loaded.";
+            return;
+        }
+        sharedKey = FormatKey(unformattedKey);
     }
 
     private string FormatKey(string unformattedKey)
@@ -150,16 +154,6 @@ else
         }
 
         return result.ToString().ToLowerInvariant();
-    }
-
-    private string GenerateQrCodeUri(string email, string unformattedKey)
-    {
-        return string.Format(
-            CultureInfo.InvariantCulture,
-            AuthenticatorUriFormat,
-            UrlEncoder.Encode("Microsoft.AspNetCore.Identity.UI"),
-            UrlEncoder.Encode(email),
-            unformattedKey);
     }
 
     private sealed class InputModel

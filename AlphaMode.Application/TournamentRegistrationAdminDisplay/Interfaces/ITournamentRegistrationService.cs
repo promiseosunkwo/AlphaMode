@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Models;
+using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.TournamentRegistration.DTOs;
 using AlphaMode.Application.TournamentRegistration.Requests;
 using AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs;
@@ -45,5 +45,7 @@ public interface ITournamentRegistrationService
 
     Task<Result<MyTournamentDetailsDto>>GetPlayerTournamentDetailsAsync(Guid tournamentId, string userId, CancellationToken cancellationToken = default);
 
-    Task<Result<AdminTournamentRegisteredParticipantsDto>>GetAdminTournamentParticipantsAsync(Guid tournamentId, CancellationToken cancellationToken = default);
+    Task<Result<AdminTournamentRegisteredParticipantsDto>>GetAdminTournamentParticipantsAsync(Guid tournamentId, int page = 1,
+        int pageSize = MatchPaging.DefaultPageSize, string? search = null, TournamentRegistrationStatus? status = null,
+        CancellationToken cancellationToken = default);
 }

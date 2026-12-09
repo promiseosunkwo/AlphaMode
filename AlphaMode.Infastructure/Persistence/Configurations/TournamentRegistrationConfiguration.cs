@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Entities;
+using AlphaMode.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -39,5 +39,6 @@ public class TournamentRegistrationConfiguration
         builder.HasIndex(x => x.Status);
 
         builder.HasIndex(x => x.TournamentId);
+        builder.HasIndex(x => new { x.TournamentId, x.Status, x.CreatedDate, x.Id });
     }
 }

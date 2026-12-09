@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Common;
+using AlphaMode.Domain.Common;
 using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Domain.Entities;
@@ -25,6 +25,10 @@ public class Tournament : AuditableEntity
     public decimal EntryFee { get; set; }
 
     public int MaxPlayers { get; set; }
+    public TournamentEntryMode EntryMode { get; set; }
+    public DateTime? CheckInOpensUtc { get; set; }
+    public DateTime? CheckInClosesUtc { get; set; }
+    public ICollection<TournamentStage> Stages { get; set; } = new List<TournamentStage>();
 
     public int Legs { get; set; } = 1;
 

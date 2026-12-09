@@ -1,6 +1,7 @@
 @page "/dashboard/matches"
 @rendermode InteractiveServer
 @layout AlphaMode.Components.Layout.UserLayout
+@using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.Dashboards.DTOs
 @using AlphaMode.Application.Dashboards.Interfaces
 @using AlphaMode.Components.Sections.UserSectionComponents
@@ -14,8 +15,11 @@
 
 @* One database query now combines tournament and friendly matches for the signed-in player. *@
 <div class="portal-filter-row">
-    @foreach (var value in new[] { "All", "Upcoming", "Completed" })
-    { <button class="@(filter == value ? "active" : null)" @onclick="() => filter = value">@value @if(value == "All"){<span>@matches.Count</span>}</button> }
+    @foreach (var value in new[] { MatchListFilter.All, MatchListFilter.Upcoming, MatchListFilter.Completed })
+    {
+        <button type="button" class="@(filter == value ? "active" : null)" aria-pressed="@(filter == value ? "true" : "false")"
+                disabled="@isLoading" @onclick="() => SelectFilterAsync(value)">@value</button>
+    }
 </div>
 
 @if (isLoading)
@@ -23,11 +27,11 @@
     <PortalSkeleton Label="Loading matches" Variant="card" Rows="3" CssClass="match-card-grid three" />
 }
 else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> }
-else if (!FilteredMatches.Any()) { <EmptyState Title="No matches yet" Message="Tournament and friendly matches will appear here after fixtures are generated or scheduled." /> }
+else if (matches.Count == 0) { <EmptyState Title="No matches yet" Message="Tournament and friendly matches will appear here after fixtures are generated or scheduled." /> }
 else
 {
     <section class="match-card-grid three loading-reveal">
-        @foreach (var match in FilteredMatches)
+        @foreach (var match in matches)
         {
             <article class="portal-match-card">
                 <header><span class="portal-status open">@match.CompetitionName</span><small>@(match.IsRanked ? "Ranked · affects Elo" : "Unranked · no Elo impact")</small></header>
@@ -36,20 +40,40 @@ else
             </article>
         }
     </section>
+    <Pagination CurrentPage="page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize"
+        PageSizeChanged="ChangePageSizeAsync" TotalItems="@totalCount" IsBusy="isLoading" AriaLabel="My match pages" />
 }
 
 @code {
     private IReadOnlyList<UserMatchDto> matches = [];
-    private string filter = "All";
+    private int totalCount;
+    private MatchListFilter filter;
     private string? errorMessage;
     private bool isLoading = true;
 
-    private IEnumerable<UserMatchDto> FilteredMatches => filter switch
+    private int page = 1;
+    private int pageSize = MatchPaging.DefaultPageSize;
+
+    private async Task ChangePageAsync(int value)
     {
-        "Upcoming" => matches.Where(x => x.Status is MatchStatus.Pending or MatchStatus.Scheduled or MatchStatus.Live),
-        "Completed" => matches.Where(x => x.Status == MatchStatus.Completed),
-        _ => matches
-    };
+        if (isLoading) return;
+        page = value;
+        await LoadAsync();
+    }
+
+    private async Task ChangePageSizeAsync(int value)
+    {
+        if (isLoading) return;
+        pageSize = value;
+        await ChangePageAsync(1);
+    }
+
+    private Task SelectFilterAsync(MatchListFilter value)
+    {
+        if (isLoading || value == filter) return Task.CompletedTask;
+        filter = value;
+        return ChangePageAsync(1);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -66,9 +90,12 @@ else
             var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
             var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             if (string.IsNullOrWhiteSpace(userId)) { errorMessage = "Your player identity could not be loaded."; return; }
-            var result = await DashboardService.GetUserMatchesAsync(userId);
+            var result = await DashboardService.GetUserMatchesAsync(userId, filter, page, pageSize);
             if (!result.Succeeded) { errorMessage = result.Error ?? "Your matches could not be loaded."; return; }
-            matches = result.Value ?? [];
+            var matchPage = result.Value!;
+            matches = matchPage.Items;
+            totalCount = matchPage.TotalCount;
+            page = matchPage.Page;
         } catch (Exception ex) { Console.WriteLine(ex); errorMessage = "Your matches could not be loaded."; } finally { isLoading = false; }
     }
 

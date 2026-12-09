@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Components.Sections.AdminSectionComponents.Models;
@@ -38,6 +38,10 @@ public class TournamentFormModel
 
     [Range(2, 10000, ErrorMessage = "Maximum players must be at least 2.")]
     public int MaxPlayers { get; set; } = 32;
+    public TournamentEntryMode EntryMode { get; set; }
+    public DateTime? CheckInOpensUtc { get; set; }
+    public DateTime? CheckInClosesUtc { get; set; }
+    public int FinalistCount { get; set; } = AlphaMode.Domain.Entities.TournamentStage.DefaultFinalistCount;
 
 
     [Range(0, 10000000, ErrorMessage = "Entry fee cannot be negative.")]

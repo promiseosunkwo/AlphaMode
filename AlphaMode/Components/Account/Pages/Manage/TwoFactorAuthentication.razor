@@ -1,4 +1,4 @@
-﻿@page "/Account/Manage/TwoFactorAuthentication"
+@page "/Account/Manage/TwoFactorAuthentication"
 
 @using AlphaMode.Components.Account
 @using AlphaMode.Domain.Identity
@@ -13,7 +13,8 @@
 <PageTitle>Two-factor authentication (2FA)</PageTitle>
 
 <StatusMessage />
-<h3>Two-factor authentication (2FA)</h3>
+<h2>Two-factor authentication</h2>
+<p class="settings-hint">@(is2faEnabled ? "Two-factor authentication is enabled." : "Two-factor authentication is off.")</p>
 @if (canTrack)
 {
     if (is2faEnabled)

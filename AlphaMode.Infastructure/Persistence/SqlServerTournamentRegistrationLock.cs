@@ -1,5 +1,4 @@
-﻿using AlphaMode.Application.Common.Models;
-using AlphaMode.Application.PlayerTournamentRegistrations.DTOs;
+using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
@@ -17,7 +16,7 @@ public sealed class SqlServerTournamentRegistrationLock : ITournamentRegistratio
         _context = context;
     }
 
-    public async Task<Result<TournamentPlayerRegistrationDTO>> ExecuteAsync(Guid tournamentId, Func<CancellationToken, Task<Result<TournamentPlayerRegistrationDTO>>> operation,
+    public async Task<Result<T>> ExecuteAsync<T>(Guid tournamentId, Func<CancellationToken, Task<Result<T>>> operation,
     CancellationToken cancellationToken = default)
     {
         var resource = $"AlphaMode:TournamentRegistration:{tournamentId:N}";
@@ -42,6 +41,8 @@ public sealed class SqlServerTournamentRegistrationLock : ITournamentRegistratio
             """,
                 cancellationToken);
 
+            _context.ChangeTracker.Clear();
+
             // Registration checks and insertion happen while
             // the tournament-specific lock is held.
             var result = await operation(cancellationToken);
@@ -49,6 +50,7 @@ public sealed class SqlServerTournamentRegistrationLock : ITournamentRegistratio
             if (!result.Succeeded)
             {
                 await transaction.RollbackAsync(cancellationToken);
+                _context.ChangeTracker.Clear();
                 return result;
             }
 
@@ -66,13 +68,13 @@ public sealed class SqlServerTournamentRegistrationLock : ITournamentRegistratio
         {
             await transaction.RollbackAsync(CancellationToken.None);
 
-            return Result<TournamentPlayerRegistrationDTO>.Failure("Tournament registration is busy. Please try again.");
+            return Result<T>.Failure("Tournament registration is busy. Please try again.");
         }
         catch (DbUpdateException)
         {
             await transaction.RollbackAsync(CancellationToken.None);
 
-            return Result<TournamentPlayerRegistrationDTO>.Failure("The registration could not be completed. Please try again.");
+            return Result<T>.Failure("The registration could not be completed. Please try again.");
         }
     }
 }

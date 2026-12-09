@@ -15,7 +15,6 @@
 @using AlphaMode.Components.Shared.Toast
 @using AlphaMode.Services
 
-@inject ITournamentRegistrationService RegistrationService
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject ToastService Toast
 
@@ -120,17 +119,18 @@ else if (hasLoadedResults)
                 <span>
                     <small>Players</small>
 
-                    @tournament.RegisteredPlayers
-                    /
-                    @tournament.Capacity
+                    @(tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers
+                        ? $"{tournament.RegisteredPlayers} registered · unlimited"
+                        : $"{tournament.RegisteredPlayers} / {tournament.Capacity}")
                 </span>
 
             </div>
 
 
-            <progress value="@tournament.RegisteredPlayers"
-                      max="@Math.Max(tournament.Capacity, 1)">
-            </progress>
+            @if (tournament.EntryMode == TournamentEntryMode.DirectEntry)
+            {
+                <progress value="@tournament.RegisteredPlayers" max="@Math.Max(tournament.Capacity, 1)"></progress>
+            }
 
 
             @if (tournament.RegistrationStatus == TournamentRegistrationStatus.PendingPayment)
@@ -318,7 +318,9 @@ else if (hasLoadedResults)
 
         try
         {
-            var result = await RegistrationService.RegisterForTournamentAsync(
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var registrationService = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = await registrationService.RegisterForTournamentAsync(
                         new RegisterForTournamentRequest
                         {
                             TournamentId = tournament.Id,

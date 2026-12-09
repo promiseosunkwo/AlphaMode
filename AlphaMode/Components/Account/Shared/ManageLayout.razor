@@ -1,17 +1,13 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 @layout AccountLayout
+@using AlphaMode.Components.Sections.UserSectionComponents
 
-<h1>Manage your account</h1>
-
-<div>
-    <h2>Change your account settings</h2>
-    <hr />
-    <div class="row">
-        <div class="col-md-3">
-            <ManageNavMenu />
-        </div>
-        <div class="col-md-9">
-            @Body
-        </div>
+<div class="user-portal-shell account-settings">
+    <PortalPageHeader Eyebrow="Player portal" Title="Account settings">
+        <Actions><a class="portal-button subtle" href="/dashboard">Back to dashboard</a></Actions>
+    </PortalPageHeader>
+    <div class="account-settings-grid">
+        <aside class="portal-panel"><ManageNavMenu /></aside>
+        <section class="portal-panel account-settings-content" aria-label="Account settings details">@Body</section>
     </div>
 </div>

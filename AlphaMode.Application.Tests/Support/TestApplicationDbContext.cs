@@ -1,6 +1,7 @@
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using AlphaMode.Infastructure.Persistence.Configurations;
 
 namespace AlphaMode.Application.Tests.Support;
 
@@ -11,9 +12,14 @@ internal sealed class TestApplicationDbContext : DbContext, IApplicationDbContex
     public DbSet<Player> Players => Set<Player>();
     public DbSet<Game> Games => Set<Game>();
     public DbSet<Tournament> Tournaments => Set<Tournament>();
+    public DbSet<TournamentStage> TournamentStages => Set<TournamentStage>();
+    public DbSet<TournamentStageParticipant> TournamentStageParticipants => Set<TournamentStageParticipant>();
     // Fully qualify the entity because the test project's TournamentRegistration namespace
     // would otherwise be selected by the compiler instead of the domain model.
     public DbSet<AlphaMode.Domain.Entities.TournamentRegistration> TournamentRegistrations => Set<AlphaMode.Domain.Entities.TournamentRegistration>();
+    public DbSet<QualificationRound> QualificationRounds => Set<QualificationRound>();
+    public DbSet<QualificationAssignment> QualificationAssignments => Set<QualificationAssignment>();
+    public DbSet<QualificationExclusion> QualificationExclusions => Set<QualificationExclusion>();
     public DbSet<Match> Matches => Set<Match>();
     public DbSet<MatchScore> MatchScores => Set<MatchScore>();
     public DbSet<Ranking> Rankings => Set<Ranking>();
@@ -24,5 +30,13 @@ internal sealed class TestApplicationDbContext : DbContext, IApplicationDbContex
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<TournamentStanding> TournamentStandings => Set<TournamentStanding>();
     public DbSet<FootballRatingHistory> FootballRatingHistories => Set<FootballRatingHistory>();
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyConfiguration(new TournamentStageConfiguration());
+        modelBuilder.ApplyConfiguration(new TournamentStageParticipantConfiguration());
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(QualificationRoundConfiguration).Assembly,
+            type => type == typeof(QualificationRoundConfiguration));
+    }
+
     public Task<long> GetNextFootballRatingSequenceAsync(CancellationToken cancellationToken = default) => Task.FromResult(Interlocked.Increment(ref _sequence));
 }

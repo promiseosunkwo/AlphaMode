@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\AlphaMode.Application\AlphaMode.Application.csproj" />
     <ProjectReference Include="..\AlphaMode.Infastructure\AlphaMode.Infastructure.csproj" />
+    <ProjectReference Include="..\AlphaMode\AlphaMode.Web.csproj" />
   </ItemGroup>
 
   <ItemGroup>

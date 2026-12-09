@@ -38,7 +38,9 @@
                                 <h3>@tournament.Name</h3>
                                 <p>@tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</p>
                                 <div class="tournament-info">
-                                    <div><span>Players</span><strong>@tournament.RegisteredPlayers / @tournament.MaxPlayers</strong></div>
+                                    <div><span>Players</span><strong>@(tournament.EntryMode == AlphaMode.Domain.Enums.TournamentEntryMode.TournamentWithQualifiers
+                            ? $"{tournament.RegisteredPlayers} registered · {tournament.FinalistCount} championship places"
+                            : $"{tournament.RegisteredPlayers} / {tournament.MaxPlayers}")</strong></div>
                                     <div><span>Entry</span><strong>@(tournament.EntryFee == 0 ? "Free" : tournament.EntryFee.ToString("N0"))</strong></div>
                                     <div><span>Format</span><strong>@tournament.Format</strong></div>
                                 </div>

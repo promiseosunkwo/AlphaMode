@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.TournamentFixtures.DTOs;
 
@@ -19,7 +19,12 @@ public class TournamentFixtureDto
     public int EligiblePlayers { get; set; }
 
     public bool FixturesGenerated { get; set; }
+    public TournamentEntryMode EntryMode { get; set; }
 
+    public int MatchCount { get; set; }
+    public int Page { get; set; } = 1;
+    public IReadOnlyList<int> RoundNumbers { get; set; } = [];
+    public IReadOnlyList<int> Matchweeks { get; set; } = [];
     public IReadOnlyList<FixtureRoundDto> Rounds { get; set; }
         = [];
 }

@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs
 {
@@ -39,6 +39,10 @@ namespace AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs
         public int RegisteredPlayers { get; set; }
 
         public int MaxPlayers { get; set; }
+        public TournamentEntryMode EntryMode { get; set; }
+        public DateTime? CheckInOpensUtc { get; set; }
+        public DateTime? CheckInClosesUtc { get; set; }
+        public bool QualificationEnabled { get; set; }
 
         public decimal PrizePool { get; set; }
 

@@ -1,10 +1,13 @@
 @page "/admin/tournaments/{TournamentId:guid}/participants"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 
 @layout AlphaMode.Components.Layout.AdminLayout
 @rendermode InteractiveServer
 @inject IServiceScopeFactory ReadScopeFactory
+@inject AlphaMode.Application.Tournaments.Services.QualificationCompetition QualificationCompetition
 
 @using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Tournaments.Services
 @using AlphaMode.Application.TournamentRegistrationAdminDisplay.DTOs
 @using AlphaMode.Application.TournamentRegistrations.DTOs
 @using AlphaMode.Application.TournamentRegistrations.Interfaces
@@ -17,7 +20,6 @@
 @using AlphaMode.Services
 @using System.ComponentModel.DataAnnotations
 
-@inject ITournamentRegistrationService RegistrationService
 @inject NavigationManager Navigation
 @inject ToastService Toast
 
@@ -101,11 +103,18 @@ else
         </article>
 
         <article class="adm-panel participant-summary-card">
-            <span>Available</span>
-            <strong>@pageData.Tournament.AvailablePlaces</strong>
-            <small>
-                of @pageData.Tournament.MaxPlayers places
-            </small>
+            @if (IsQualifying)
+            {
+                <span>Championship places</span>
+                <strong>@pageData.Tournament.FinalistCount</strong>
+                <small>Unlimited registration</small>
+            }
+            else
+            {
+                <span>Available</span>
+                <strong>@pageData.Tournament.AvailablePlaces</strong>
+                <small>of @pageData.Tournament.MaxPlayers places</small>
+            }
         </article>
 
     </section>
@@ -147,6 +156,27 @@ else
 
         </div>
 
+
+        @if (IsQualifying)
+        {
+            <p>Mandatory check-in: @pageData.Tournament.CheckInOpensUtc?.ToString("dd MMM yyyy HH:mm") –
+                @pageData.Tournament.CheckInClosesUtc?.ToString("dd MMM yyyy HH:mm") UTC</p>
+            @if (pageData.Tournament.RosterLockedAtUtc.HasValue)
+            {
+                <p>Qualification roster locked with @pageData.Tournament.RosterCount players.</p>
+                @if (pageData.Tournament.RosterCount < pageData.Tournament.FinalistCount)
+                {
+                    <p>The roster has fewer eligible players than championship places.</p>
+                }
+                <a class="adm-button secondary" href="/admin/tournaments/@TournamentId/fixtures">Manage qualification rounds and eligibility</a>
+            }
+            else if (pageData.Tournament.QualificationEnabled && DateTime.UtcNow >= pageData.Tournament.CheckInClosesUtc &&
+                pageData.Tournament.TournamentStatus is (TournamentStatus.Upcoming or TournamentStatus.RegistrationOpen))
+            {
+                <button type="button" class="adm-button primary" disabled="@(isActionProcessing || isLoading)"
+                        @onclick="LockRosterAsync">Lock qualification roster</button>
+            }
+        }
 
         <div class="readiness-progress">
 
@@ -206,14 +236,13 @@ else
 
             <input type="search"
                    placeholder="Search gamer tag, name or email..."
-                   @bind="searchTerm"
-                   @bind:event="oninput" />
+                   aria-label="Search participants" @bind="searchTerm" @bind:after="ResetPageAsync" />
 
         </div>
 
 
         <select class="participant-filter"
-                @bind="selectedStatus">
+                aria-label="Registration status" @bind="selectedStatus" @bind:after="ResetPageAsync">
 
             <option value="">All statuses</option>
 
@@ -228,7 +257,7 @@ else
 
 
         <span class="adm-result-count">
-            @FilteredParticipants.Count()
+            @pageData.ParticipantPage.TotalCount
             participant(s)
         </span>
 
@@ -408,7 +437,7 @@ else
 
                                     <div class="adm-row-actions">
 
-                                        @if (participant.Status == TournamentRegistrationStatus.PendingPayment)
+                                        @if (!IsQualifying && participant.Status == TournamentRegistrationStatus.PendingPayment)
                                         {
                                             <button type="button"
                                                     class="adm-button small"
@@ -420,7 +449,7 @@ else
                                         }
 
 
-                                        @if (participant.Status == TournamentRegistrationStatus.Registered)
+                                        @if (CanCheckIn(participant))
                                         {
                                             <button type="button"
                                                     class="adm-button small"
@@ -444,6 +473,13 @@ else
                                             </button>
                                         }
 
+
+                                        @if (CanRecordQualificationWithdrawal(participant))
+                                        {
+                                            <button type="button" class="adm-button small subtle"
+                                                    disabled="@IsProcessing(participant.RegistrationId)"
+                                                    @onclick="() => OpenDisqualify(participant, withdrawal: true)">Record withdrawal</button>
+                                        }
 
                                         @if (CanCancel(participant))
                                         {
@@ -485,6 +521,9 @@ else
                     </tbody>
 
                 </table>
+                <Pagination CurrentPage="page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize"
+                            PageSizeChanged="ChangePageSizeAsync" TotalItems="pageData.ParticipantPage.TotalCount"
+                            IsBusy="isLoading" AriaLabel="Tournament participants pages" />
 
             </div>
         }
@@ -516,7 +555,7 @@ else
 <AdminModal
     IsOpen="@isDisqualifyOpen"
     Eyebrow="Participant action"
-    Title="Disqualify player"
+    Title="@(recordingQualificationWithdrawal ? "Record qualification withdrawal" : "Disqualify player")"
     EditContext="@disqualifyEditContext"
     OnValidSubmit="DisqualifyAsync"
     OnClose="CloseDisqualify">
@@ -547,7 +586,7 @@ else
                     id="disqualificationReason"
                     class="adm-input participant-reason-input"
                     @bind-Value="disqualifyModel.Reason"
-                    placeholder="Explain why this player is being disqualified..." />
+                    placeholder="Explain this eligibility decision" />
 
                 <ValidationMessage
                     For="@(() => disqualifyModel.Reason)" />
@@ -570,9 +609,7 @@ else
                 class="adm-button danger"
                 disabled="@isActionProcessing">
 
-            @(isActionProcessing
-                ? "Disqualifying..."
-                : "Disqualify player")
+            @(isActionProcessing ? "Saving..." : recordingQualificationWithdrawal ? "Record withdrawal" : "Disqualify player")
 
         </button>
 
@@ -606,48 +643,47 @@ else
     private string selectedStatus = string.Empty;
 
 
-    private IEnumerable<AdminTournamentRegisteredParticipantDto>
-        FilteredParticipants
+    private int page = 1;
+    private int pageSize = MatchPaging.DefaultPageSize;
+    private bool IsQualifying => pageData?.Tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers;
+    private IReadOnlyList<AdminTournamentRegisteredParticipantDto> FilteredParticipants => pageData?.ParticipantPage.Items ?? [];
+
+    private Task ResetPageAsync() => ChangePageAsync(1);
+
+    private Task ChangePageAsync(int value)
     {
-        get
-        {
-            if (pageData is null)
-            {
-                return Enumerable.Empty<AdminTournamentRegisteredParticipantDto>();
-            }
-
-            IEnumerable<AdminTournamentRegisteredParticipantDto> query = pageData.Participants;
-
-            if (!string.IsNullOrWhiteSpace(searchTerm))
-            {
-                var term =
-                    searchTerm.Trim();
-
-                query =
-                    query.Where(x =>
-                        x.GamerTag.Contains(
-                            term,
-                            StringComparison.OrdinalIgnoreCase) ||
-                        x.FullName.Contains(
-                            term,
-                            StringComparison.OrdinalIgnoreCase) ||
-                        x.Email.Contains(
-                            term,
-                            StringComparison.OrdinalIgnoreCase));
-            }
-
-            if (!string.IsNullOrWhiteSpace(selectedStatus) &&
-                Enum.TryParse<TournamentRegistrationStatus>(
-                    selectedStatus,
-                    out var status))
-            {
-                query = query.Where(x => x.Status == status);
-            }
-
-            return query;
-        }
+        page = value;
+        return LoadAsync();
     }
 
+    private Task ChangePageSizeAsync(int value)
+    {
+        pageSize = value;
+        return ResetPageAsync();
+    }
+
+    private async Task LockRosterAsync()
+    {
+        if (isActionProcessing || isLoading) return;
+        isActionProcessing = true;
+        var tournamentId = TournamentId;
+        try
+        {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<QualificationRosterService>();
+            var result = await service.LockAsync(tournamentId);
+            if (!result.Succeeded)
+                Toast.Warning(result.Error ?? "The qualification roster could not be locked.");
+            else
+                Toast.Success(result.Message ?? "Qualification roster locked.");
+            if (tournamentId == TournamentId) await LoadAsync();
+        }
+        catch (Exception)
+        {
+            Toast.Error("The qualification roster could not be locked. Refresh and try again.");
+        }
+        finally { isActionProcessing = false; }
+    }
 
     // =====================================================
     // ACTION STATE
@@ -680,6 +716,7 @@ else
     // =====================================================
 
     private bool isDisqualifyOpen;
+    private bool recordingQualificationWithdrawal;
 
     private DisqualifyFormModel disqualifyModel = new();
 
@@ -695,6 +732,7 @@ else
         if (loadedTournamentId == TournamentId) return Task.CompletedTask;
 
         loadedTournamentId = TournamentId;
+        page = 1;
         pageData = null;
         errorMessage = null;
         isLoading = true;
@@ -728,7 +766,8 @@ else
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
-            var result = await reader.GetAdminTournamentParticipantsAsync(tournamentId);
+            TournamentRegistrationStatus? status = Enum.TryParse<TournamentRegistrationStatus>(selectedStatus, out var value) ? value : null;
+            var result = await reader.GetAdminTournamentParticipantsAsync(tournamentId, page, pageSize, searchTerm, status);
             if (!readVersion.IsCurrent(request)) return;
 
             if (!result.Succeeded || result.Value is null)
@@ -740,6 +779,7 @@ else
             }
 
             pageData = result.Value;
+            page = pageData.ParticipantPage.Page;
         }
         catch (Exception ex)
         {
@@ -820,26 +860,28 @@ else
 
         try
         {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var registrationService = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
             Result result;
 
             switch (pendingAction)
             {
                 case ParticipantAction.MarkRegistered:
 
-                    result = await RegistrationService.MarkRegisteredAsync(selectedParticipant.RegistrationId);
+                    result = await registrationService.MarkRegisteredAsync(selectedParticipant.RegistrationId);
 
                     break;
 
                 case ParticipantAction.CheckIn:
 
-                    result = await RegistrationService.CheckInAsync(selectedParticipant.RegistrationId);
+                    result = await registrationService.CheckInAsync(selectedParticipant.RegistrationId);
 
                     break;
 
 
                 case ParticipantAction.Cancel:
 
-                    result = await RegistrationService.CancelAsync(selectedParticipant.RegistrationId);
+                    result = await registrationService.CancelAsync(selectedParticipant.RegistrationId);
 
                     break;
 
@@ -910,8 +952,9 @@ else
     // DISQUALIFY
     // =====================================================
 
-    private void OpenDisqualify(AdminTournamentRegisteredParticipantDto participant)
+    private void OpenDisqualify(AdminTournamentRegisteredParticipantDto participant, bool withdrawal = false)
     {
+        recordingQualificationWithdrawal = withdrawal;
         selectedParticipant = participant;
 
         disqualifyModel = new DisqualifyFormModel();
@@ -957,7 +1000,11 @@ else
                 Reason = disqualifyModel.Reason.Trim()
             };
 
-            var result = await RegistrationService.DisqualifyAsync(request);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var registrationService = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = IsQualifying && pageData?.Tournament.RosterLockedAtUtc is not null
+                ? await QualificationCompetition.ExcludeAsync(TournamentId, request.RegistrationId, !recordingQualificationWithdrawal, request.Reason)
+                : await registrationService.DisqualifyAsync(request);
 
             if (!result.Succeeded)
             {
@@ -967,7 +1014,7 @@ else
             }
 
 
-            Toast.Success(result.Message ?? "Player disqualified successfully.");
+            Toast.Success(result.Message ?? "Eligibility decision recorded.");
 
             CloseDisqualifyAfterSuccess();
 
@@ -1004,15 +1051,31 @@ else
     // ACTION RULES
     // =====================================================
 
-    private static bool CanDisqualify(AdminTournamentRegisteredParticipantDto participant)
+    private bool RegistrationActionsAvailable => !IsQualifying || (pageData?.Tournament is
+        { QualificationEnabled: true, RosterLockedAtUtc: null, TournamentStatus: TournamentStatus.Upcoming or TournamentStatus.RegistrationOpen });
+
+    private bool CanCheckIn(AdminTournamentRegisteredParticipantDto participant) =>
+        participant.Status == TournamentRegistrationStatus.Registered &&
+        (!IsQualifying || (RegistrationActionsAvailable && participant.IsPlayerActive &&
+            DateTime.UtcNow >= pageData!.Tournament.CheckInOpensUtc && DateTime.UtcNow < pageData.Tournament.CheckInClosesUtc));
+
+    private bool CanRecordQualificationWithdrawal(AdminTournamentRegisteredParticipantDto participant) =>
+        IsQualifying && pageData?.Tournament is { QualificationEnabled: true, RosterLockedAtUtc: not null } &&
+        participant.Status == TournamentRegistrationStatus.CheckedIn;
+
+    private bool CanDisqualify(AdminTournamentRegisteredParticipantDto participant)
     {
-        return participant.Status is TournamentRegistrationStatus.Registered or TournamentRegistrationStatus.CheckedIn;
+        if (CanRecordQualificationWithdrawal(participant))
+            return true;
+        return RegistrationActionsAvailable &&
+            participant.Status is (TournamentRegistrationStatus.Registered or TournamentRegistrationStatus.CheckedIn);
     }
 
 
-    private static bool CanCancel(AdminTournamentRegisteredParticipantDto participant)
+    private bool CanCancel(AdminTournamentRegisteredParticipantDto participant)
     {
-        return participant.Status is TournamentRegistrationStatus.PendingPayment or TournamentRegistrationStatus.Registered;
+        return RegistrationActionsAvailable &&
+            participant.Status is (TournamentRegistrationStatus.PendingPayment or TournamentRegistrationStatus.Registered);
     }
 
 
@@ -1071,6 +1134,7 @@ else
 
     private string GetReadinessTitle()
     {
+        if (IsQualifying) return "Qualification check-in";
         if (pageData is null) return string.Empty;
 
         if (pageData.Tournament.EligiblePlayers == 0)
@@ -1089,6 +1153,7 @@ else
 
     private string GetReadinessDescription()
     {
+        if (IsQualifying) return "Only active, checked-in players enter the qualification roster. The championship roster is filled in a later milestone.";
         if (pageData is null) return string.Empty;
 
         if (pageData.Tournament.EligiblePlayers == 0 && pageData.Tournament.Registered > 0)

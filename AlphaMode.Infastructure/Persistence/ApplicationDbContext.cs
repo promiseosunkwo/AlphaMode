@@ -20,9 +20,14 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<Game> Games => Set<Game>();
 
     public DbSet<Tournament> Tournaments => Set<Tournament>();
+    public DbSet<TournamentStage> TournamentStages => Set<TournamentStage>();
+    public DbSet<TournamentStageParticipant> TournamentStageParticipants => Set<TournamentStageParticipant>();
 
     public DbSet<TournamentRegistration> TournamentRegistrations => Set<TournamentRegistration>();
 
+    public DbSet<QualificationRound> QualificationRounds => Set<QualificationRound>();
+    public DbSet<QualificationAssignment> QualificationAssignments => Set<QualificationAssignment>();
+    public DbSet<QualificationExclusion> QualificationExclusions => Set<QualificationExclusion>();
     public DbSet<Match> Matches => Set<Match>();
 
     public DbSet<MatchScore> MatchScores => Set<MatchScore>();

@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.TournamentMatches.Interfaces;
 using AlphaMode.Domain.Entities;
@@ -27,6 +27,9 @@ public class MatchResultProcessor : IMatchResultProcessor
     int? playerTwoPenaltyScore = null,
     CancellationToken cancellationToken = default)
     {
+        if (match.QualificationStageId.HasValue || await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
+            return Result.Failure("Use qualification result processing for this match.");
+
         if (match.Tournament is null)
             return Result.Failure("Tournament could not be loaded.");
 
@@ -148,6 +151,9 @@ public class MatchResultProcessor : IMatchResultProcessor
     Match match,
     CancellationToken cancellationToken = default)
     {
+        if (match.QualificationStageId.HasValue || await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
+            return Result.Failure("Use qualification result processing for this match.");
+
         if (match.Status != MatchStatus.Completed)
         {
             return Result.Failure(

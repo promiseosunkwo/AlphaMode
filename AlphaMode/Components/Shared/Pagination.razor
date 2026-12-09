@@ -1,21 +1,33 @@
-@if (TotalPages > 1)
+@if (TotalPages > 1 || (PageSizeChanged.HasDelegate && TotalItems > 0))
 {
     <nav class="public-pagination" aria-label="@AriaLabel">
         <span>@RangeText</span>
+        @if (PageSizeChanged.HasDelegate)
+        {
+            <label class="pagination-size">
+                <span>Matches per page</span>
+                <select value="@PageSize" disabled="@IsBusy" @onchange="SelectPageSizeAsync">
+                    @foreach (var size in new[] { 10, 20, 50 })
+                    {
+                        <option value="@size">@size</option>
+                    }
+                </select>
+            </label>
+        }
         <div>
-            <button type="button" disabled="@(CurrentPage <= 1)" @onclick="() => SelectPageAsync(CurrentPage - 1)">Previous</button>
+            <button type="button" disabled="@(IsBusy || CurrentPage <= 1)" @onclick="() => SelectPageAsync(CurrentPage - 1)">Previous</button>
 
             @foreach (var page in VisiblePages)
             {
                 <button type="button" class="@(page == CurrentPage ? "active" : "")"
                         aria-label="@($"Page {page}")"
-                        aria-current="@(page == CurrentPage ? "page" : null)"
+                        aria-current="@(page == CurrentPage ? "page" : null)" disabled="@IsBusy"
                         @onclick="() => SelectPageAsync(page)">
                     @(page)
                 </button>
             }
 
-            <button type="button" disabled="@(CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(CurrentPage + 1)">Next</button>
+            <button type="button" disabled="@(IsBusy || CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(CurrentPage + 1)">Next</button>
         </div>
     </nav>
 }
@@ -28,6 +40,13 @@
     [Parameter] public int TotalItems { get; set; }
     [Parameter] public string AriaLabel { get; set; } = "Pagination";
     [Parameter] public EventCallback<int> CurrentPageChanged { get; set; }
+
+    [Parameter] public EventCallback<int> PageSizeChanged { get; set; }
+    [Parameter] public bool IsBusy { get; set; }
+
+    private Task SelectPageSizeAsync(ChangeEventArgs args) =>
+        int.TryParse(args.Value?.ToString(), out var size) && size is 10 or 20 or 50
+            ? PageSizeChanged.InvokeAsync(size) : Task.CompletedTask;
 
     private int TotalPages => PageSize <= 0 ? 0 : (int)Math.Ceiling(TotalItems / (double)PageSize);
     private int FirstItem => TotalItems == 0 ? 0 : ((CurrentPage - 1) * PageSize) + 1;

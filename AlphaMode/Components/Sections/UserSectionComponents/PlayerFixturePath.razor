@@ -1,0 +1,72 @@
+@using AlphaMode.Application.Dashboards.DTOs
+@using AlphaMode.Domain.Enums
+
+<div class="fixture-path @(Format == TournamentFormat.League ? "league-path" : "knockout-path")"
+     role="region" aria-label="Your fixtures by round" tabindex="0">
+    @foreach (var group in Matches.GroupBy(Round))
+    {
+        <section class="path-round" @key="group.Key">
+            <h3>@(Format == TournamentFormat.League ? $"Matchweek {group.Key}" : $"Round {group.Key}")</h3>
+            @foreach (var match in group)
+            {
+                var bye = IsRecordedBye(match);
+                <article class="path-match" @key="match.Id">
+                    <div class="path-meta">
+                        <span>@match.GameName</span>
+                        <span class="portal-status @(match.Status == MatchStatus.Live ? "live" : "open")">@match.Status</span>
+                    </div>
+                    <div class="path-matchup">
+                        <strong class="@WinnerClass(match.PlayerOneId, match.WinnerId)">@Slot(match.PlayerOneId, match.PlayerOneName, bye)</strong>
+                        <span class="path-score">@Score(match, bye)</span>
+                        <strong class="@WinnerClass(match.PlayerTwoId, match.WinnerId)">@Slot(match.PlayerTwoId, match.PlayerTwoName, bye)</strong>
+                    </div>
+                    @if (match.PlayerOnePenaltyScore is int firstPenalty && match.PlayerTwoPenaltyScore is int secondPenalty)
+                    {
+                        <p class="path-result">Penalties @firstPenalty – @secondPenalty</p>
+                    }
+                    @if (ResultLabel(match, bye) is { } result)
+                    {
+                        <p class="path-result">@result</p>
+                    }
+                    <span class="path-time">@(match.ScheduledAt?.ToLocalTime().ToString("ddd dd MMM · HH:mm") ?? "Time to be confirmed")</span>
+                </article>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<UserMatchDto> Matches { get; set; } = [];
+    [Parameter] public TournamentFormat Format { get; set; }
+
+    private int Round(UserMatchDto match) => Format == TournamentFormat.League
+        ? match.MatchWeek ?? match.RoundNumber : match.RoundNumber;
+
+    private static bool IsRecordedBye(UserMatchDto match) => match.Status == MatchStatus.Completed &&
+        match.WinnerId.HasValue && (match.PlayerOneId.HasValue != match.PlayerTwoId.HasValue) &&
+        (match.WinnerId == match.PlayerOneId || match.WinnerId == match.PlayerTwoId);
+
+    private static string Slot(Guid? id, string name, bool bye) =>
+        id.HasValue ? name : bye ? "Bye" : "Awaiting player";
+
+    private static string? WinnerClass(Guid? player, Guid? winner) =>
+        player.HasValue && player == winner ? "path-winner" : null;
+
+    private static string Score(UserMatchDto match, bool bye) =>
+        match.PlayerOneScore is int first && match.PlayerTwoScore is int second ? $"{first} – {second}" :
+        bye ? "—" : "VS";
+
+    private static string? ResultLabel(UserMatchDto match, bool bye)
+    {
+        if (match.ResultType == MatchResultType.DoubleForfeit) return "Double forfeit";
+        var winner = match.WinnerId switch
+        {
+            Guid id when id == match.PlayerOneId => match.PlayerOneName,
+            Guid id when id == match.PlayerTwoId => match.PlayerTwoName,
+            _ => null
+        };
+        if (bye) return $"{winner} advanced by bye";
+        if (match.ResultType == MatchResultType.Walkover) return winner is null ? "Walkover" : $"{winner} won by walkover";
+        return winner is null ? null : $"Winner: {winner}";
+    }
+}

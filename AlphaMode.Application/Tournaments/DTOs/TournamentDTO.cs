@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.Tournaments.DTOs;
 
@@ -27,6 +27,10 @@ public class TournamentDto
     public decimal EntryFee { get; set; }
 
     public int MaxPlayers { get; set; }
+    public TournamentEntryMode EntryMode { get; set; }
+    public DateTime? CheckInOpensUtc { get; set; }
+    public DateTime? CheckInClosesUtc { get; set; }
+    public int? FinalistCount { get; set; }
 
     public int RegisteredPlayers { get; set; }
 

@@ -1,11 +1,11 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.PlayerTournamentRegistrations.DTOs;
 using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Domain.Entities;
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
-//using AlphaMode.Domain.Entities;
 
 using RegistrationEntity = AlphaMode.Domain.Entities.TournamentRegistration; //Name collition action
 
@@ -17,10 +17,18 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     private readonly ITournamentRegistrationLock _registrationLock;
 
-    public TournamentPlayerRegistrationService(IApplicationDbContext context, ITournamentRegistrationLock registrationLock)
+    private readonly QualificationRosterService _rosters;
+    private readonly QualificationOptions _qualification;
+    private readonly TimeProvider _clock;
+
+    public TournamentPlayerRegistrationService(IApplicationDbContext context, ITournamentRegistrationLock registrationLock,
+        QualificationRosterService rosters, QualificationOptions qualification, TimeProvider clock)
     {
         _context = context;
         _registrationLock = registrationLock;
+        _rosters = rosters;
+        _qualification = qualification;
+        _clock = clock;
     }
 
 
@@ -59,6 +67,9 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         // -------------------------------------------------------
         // Lifecycle
         // -------------------------------------------------------
+        var qualifying = tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers;
+        if (qualifying && !_qualification.Enabled)
+            return Result<TournamentPlayerRegistrationDTO>.Failure("Tournament qualification is unavailable.");
 
         if (tournament.Status != TournamentStatus.RegistrationOpen)
         {
@@ -66,7 +77,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 "Registration is not currently open for this tournament.");
         }
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
         // -------------------------------------------------------
         // Registration window
@@ -80,7 +91,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         }
 
         if (tournament.RegistrationDeadline.HasValue &&
-            now > tournament.RegistrationDeadline.Value)
+            (now > tournament.RegistrationDeadline.Value ||
+             (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers && now == tournament.RegistrationDeadline.Value)))
         {
             return Result<TournamentPlayerRegistrationDTO>.Failure(
                 "Registration for this tournament has closed.");
@@ -134,17 +146,14 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         // Capacity
         // -------------------------------------------------------
 
-        var activeRegistrationCount = await _context.TournamentRegistrations.AsNoTracking().CountAsync(
-                        r => r.TournamentId == tournament.Id &&
-                        r.Status != TournamentRegistrationStatus.Cancelled &&
-                        r.Status != TournamentRegistrationStatus.Withdrawn &&
-                        r.Status != TournamentRegistrationStatus.Disqualified,
-                    cancellationToken);
-
-        if (activeRegistrationCount >= tournament.MaxPlayers)
+        if (!qualifying)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
-                "This tournament is full. No additional places are available.");
+            var activeRegistrationCount = await _context.TournamentRegistrations.AsNoTracking().CountAsync(
+                r => r.TournamentId == tournament.Id && r.Status != TournamentRegistrationStatus.Cancelled &&
+                     r.Status != TournamentRegistrationStatus.Withdrawn && r.Status != TournamentRegistrationStatus.Disqualified,
+                cancellationToken);
+            if (activeRegistrationCount >= tournament.MaxPlayers)
+                return Result<TournamentPlayerRegistrationDTO>.Failure("This tournament is full. No additional places are available.");
         }
 
         // -------------------------------------------------------
@@ -273,6 +282,9 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     public async Task<Result> CheckInAsync(Guid registrationId, CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.CheckIn, null, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         var registration = await _context.TournamentRegistrations.Include(r => r.Tournament)
             .FirstOrDefaultAsync(r => r.Id == registrationId, cancellationToken);
 
@@ -341,7 +353,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
          * Live
          */
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
         if (registration.Tournament.Status != TournamentStatus.Upcoming)
         {
@@ -381,6 +393,9 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     public async Task<Result> WithdrawAsync(Guid registrationId, CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.Withdraw, null, null, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         var registration = await _context.TournamentRegistrations
             .Include(r => r.Tournament)
             .FirstOrDefaultAsync(r => r.Id == registrationId, cancellationToken);
@@ -396,7 +411,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         }
 
         var tournament = registration.Tournament;
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
         if (tournament.Status is
             TournamentStatus.Live or
@@ -461,6 +476,9 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     public async Task<Result> DisqualifyAsync(Guid registrationId, string reason, CancellationToken cancellationToken = default)
     {
+        var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.Disqualify, null, reason, cancellationToken);
+        if (stagedResult is not null) return stagedResult;
+
         if (string.IsNullOrWhiteSpace(reason))
         {
             return Result.Failure(
@@ -570,7 +588,10 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                     cancellationToken);
 
 
-        var fixturesExist = await _context.Matches.AsNoTracking().AnyAsync(m => m.TournamentId == tournamentId, cancellationToken);
+        var qualifying = tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers;
+        var fixturesExist = qualifying
+            ? await _context.TournamentStages.AnyAsync(s => s.TournamentId == tournamentId && s.RosterLockedAtUtc.HasValue, cancellationToken)
+            : await _context.Matches.AsNoTracking().AnyAsync(m => m.TournamentId == tournamentId, cancellationToken);
 
 
         var availability = new TournamentRegistrationAvailabilityDto
@@ -588,10 +609,26 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
             MaxPlayers = tournament.MaxPlayers,
 
-            IsFull =
-                registeredPlayers >= tournament.MaxPlayers
+            IsFull = !qualifying && registeredPlayers >= tournament.MaxPlayers
         };
 
+
+        if (qualifying && !_qualification.Enabled)
+        {
+            availability.Message = "Tournament qualification is unavailable.";
+            return Result<TournamentRegistrationAvailabilityDto>.Success(availability);
+        }
+        if (qualifying && registration?.Status is TournamentRegistrationStatus.Registered or TournamentRegistrationStatus.CheckedIn)
+        {
+            var now = _clock.GetUtcNow().UtcDateTime;
+            var checkIn = QualificationPolicy.CheckIn(tournament, registration.Status, player.IsActive, true, now);
+            availability.CanCheckIn = !fixturesExist && registration.Status == TournamentRegistrationStatus.Registered && checkIn.Succeeded;
+            availability.CanWithdraw = !fixturesExist && tournament.Status is (TournamentStatus.Upcoming or TournamentStatus.RegistrationOpen);
+            availability.Message = registration.Status == TournamentRegistrationStatus.CheckedIn
+                ? "You are checked in for qualification."
+                : checkIn.Error ?? "Check in to be eligible for qualification.";
+            return Result<TournamentRegistrationAvailabilityDto>.Success(availability);
+        }
 
         ApplyRegistrationAvailability(
             availability,
@@ -720,14 +757,14 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
     }
 
 
-    private static void ApplyRegistrationAvailability(TournamentRegistrationAvailabilityDto availability, Tournament tournament, Player player, RegistrationEntity? registration,
+    private void ApplyRegistrationAvailability(TournamentRegistrationAvailabilityDto availability, Tournament tournament, Player player, RegistrationEntity? registration,
         bool fixturesExist)
     {
         availability.CanRegister = false;
         availability.CanCheckIn = false;
         availability.CanWithdraw = false;
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
 
         // -------------------------------------------------------
@@ -875,7 +912,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
 
         if (tournament.RegistrationDeadline.HasValue &&
-            now > tournament.RegistrationDeadline.Value)
+            (now > tournament.RegistrationDeadline.Value ||
+             (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers && now == tournament.RegistrationDeadline.Value)))
         {
             availability.Message =
                 "Registration has closed.";

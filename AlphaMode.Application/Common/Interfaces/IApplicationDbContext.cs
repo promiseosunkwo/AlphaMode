@@ -10,9 +10,14 @@ public interface IApplicationDbContext
     DbSet<Game> Games { get; }
 
     DbSet<Tournament> Tournaments { get; }
+    DbSet<TournamentStage> TournamentStages { get; }
+    DbSet<TournamentStageParticipant> TournamentStageParticipants { get; }
 
     DbSet<RegistrationEntity> TournamentRegistrations { get; }
 
+    DbSet<QualificationRound> QualificationRounds { get; }
+    DbSet<QualificationAssignment> QualificationAssignments { get; }
+    DbSet<QualificationExclusion> QualificationExclusions { get; }
     DbSet<Match> Matches { get; }
 
     DbSet<MatchScore> MatchScores { get; }

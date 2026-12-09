@@ -393,6 +393,16 @@
 }
 
 
+.qualification-summary {
+    color: var(--adm-muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.qualification-summary p {
+    margin: 4px 0 0;
+}
+
 @media (max-width: 768px) {
 
     .tournament-page {

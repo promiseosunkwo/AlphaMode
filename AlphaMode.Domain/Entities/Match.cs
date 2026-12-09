@@ -19,6 +19,11 @@ public class Match : AuditableEntity
     public Enums.MatchType Type { get; set; }
 
     public bool IsRanked { get; set; }
+    public Guid? QualificationStageId { get; set; }
+    public Guid? QualificationRoundId { get; set; }
+    public QualificationRound? QualificationRound { get; set; }
+    public int? QualificationSlot { get; set; }
+    public string? QualificationDispute { get; set; }
 
     public Guid? PlayerOneId { get; set; }
 

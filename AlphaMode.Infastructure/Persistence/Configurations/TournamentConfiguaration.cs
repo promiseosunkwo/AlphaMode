@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Entities;
+using AlphaMode.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -6,7 +6,12 @@ public class TournamentConfiguration : IEntityTypeConfiguration<Tournament>
 {
     public void Configure(EntityTypeBuilder<Tournament> builder)
     {
-        builder.ToTable("Tournaments");
+        builder.ToTable("Tournaments", table => table.HasCheckConstraint("CK_Tournaments_QualificationWindows",
+            "[EntryMode] = 0 OR ([EntryMode] = 1 AND [Format] = 1 AND [RegistrationOpenDate] IS NOT NULL AND " +
+            "[RegistrationDeadline] IS NOT NULL AND [CheckInOpensUtc] IS NOT NULL AND [CheckInClosesUtc] IS NOT NULL AND " +
+            "[RegistrationOpenDate] < [RegistrationDeadline] AND [RegistrationDeadline] <= [CheckInOpensUtc] AND " +
+            "[CheckInOpensUtc] < [CheckInClosesUtc] AND [CheckInClosesUtc] <= [StartDate])"));
+        builder.Property(t => t.EntryMode).HasDefaultValue(AlphaMode.Domain.Enums.TournamentEntryMode.DirectEntry);
 
         builder.HasKey(x => x.Id);
 

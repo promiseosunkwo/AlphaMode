@@ -2,8 +2,11 @@
 
 @layout AlphaMode.Components.Layout.AdminLayout
 @rendermode InteractiveServer
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Roles = "Admin")]
 @inject IServiceScopeFactory ReadScopeFactory
 
+@using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.TournamentFixtures.DTOs
 @using AlphaMode.Application.TournamentFixtures.Interfaces
 @using AlphaMode.Application.TournamentMatches.Helpers
@@ -71,7 +74,7 @@ else
                 Participants
             </button>
 
-            @if (!fixture.FixturesGenerated)
+            @if (!fixture.FixturesGenerated && fixture.EntryMode == TournamentEntryMode.DirectEntry)
             {
                 <button type="button"
                         class="adm-button primary"
@@ -102,7 +105,7 @@ else
 
         <article class="adm-panel fixture-summary-card">
             <span>Rounds</span>
-            <strong>@fixture.Rounds.Count</strong>
+            <strong>@(fixture.FixturesGenerated ? fixture.RoundNumbers.Count : fixture.Rounds.Count)</strong>
             <small>fixture rounds</small>
         </article>
 
@@ -125,7 +128,7 @@ else
     </section>
 
 
-    @if (!fixture.FixturesGenerated)
+    @if (!fixture.FixturesGenerated && fixture.EntryMode == TournamentEntryMode.DirectEntry)
     {
         <section class="adm-panel fixture-preview-notice">
 
@@ -146,12 +149,20 @@ else
     }
 
 
-    @if (!fixture.Rounds.Any())
+    @if (fixture.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+    {
+        <QualificationPanel TournamentId="TournamentId" Management="true" RefreshVersion="qualificationRefreshVersion"
+                            OnChanged="ReloadQualificationFixturesAsync" />
+    }
+
+    @if (!VisibleRounds.Any() && fixture.EntryMode != TournamentEntryMode.TournamentWithQualifiers)
     {
         <section class="adm-panel">
 
             <div class="adm-empty-state">
-                No fixtures are available.
+                @(fixture.EntryMode == TournamentEntryMode.TournamentWithQualifiers
+                    ? "Qualifying fixtures are not available in this milestone."
+                    : "No fixtures are available.")
             </div>
 
         </section>
@@ -160,7 +171,7 @@ else
     {
         <div class="fixture-rounds">
 
-            @foreach (var round in fixture.Rounds)
+            @foreach (var round in VisibleRounds)
             {
                 <section class="adm-panel fixture-round">
 
@@ -236,7 +247,7 @@ else
                                             @match.Status
                                         </span>
                                     }
-
+                                    @* ////////////////////////////////////////////////////////////////////// *@
                                     @if (fixture.FixturesGenerated && match.MatchId.HasValue && !match.IsBye)
                                     {
                                         <button type="button" class="adm-button secondary fixture-manage-button" disabled="@(loadingMatchId == match.MatchId)" @onclick="() => OpenManageMatchAsync(match.MatchId.Value)">
@@ -255,6 +266,17 @@ else
             }
 
         </div>
+    }
+    @if (fixture.FixturesGenerated)
+    {
+        <FixturePagination Fixture="fixture" PageSize="fixturePageSize" Round="fixtureRound" IsBusy="isLoading"
+                           PageChanged="ChangeFixturePageAsync" PageSizeChanged="ChangeFixturePageSizeAsync" RoundChanged="ChangeFixtureRoundAsync" />
+    }
+    else
+    {
+        <Pagination CurrentPage="fixturePage" CurrentPageChanged="ChangeFixturePageAsync" PageSize="fixturePageSize"
+                    PageSizeChanged="ChangeFixturePageSizeAsync" TotalItems="@fixture.Rounds.Sum(x => x.Matches.Count)"
+                    IsBusy="isLoading" AriaLabel="Fixture preview pages" />
     }
 }
 
@@ -409,7 +431,7 @@ else
                                             Walkover — one player forfeits
                                         </option>
 
-                                        @if (selectedMatch.TournamentFormat == TournamentFormat.League)
+                                        @if (selectedMatch.IsQualification || selectedMatch.TournamentFormat == TournamentFormat.League)
                                         {
                                             <option value="@MatchResultType.DoubleForfeit">
                                                 Double forfeiture — both players
@@ -831,6 +853,20 @@ else
     public Guid TournamentId { get; set; }
 
     private TournamentFixtureDto? fixture;
+    private int fixturePage = 1;
+    private int fixturePageSize = MatchPaging.DefaultPageSize;
+    private int? fixtureRound;
+    private int qualificationRefreshVersion;
+
+    private IEnumerable<FixtureRoundDto> VisibleRounds => fixture is null ? [] : fixture.FixturesGenerated
+        ? fixture.Rounds
+        : fixture.Rounds.SelectMany(round => round.Matches.Select(match => (Round: round, Match: match)))
+            .Skip((fixturePage - 1) * fixturePageSize).Take(fixturePageSize)
+            .GroupBy(x => x.Round).Select(group => new FixtureRoundDto
+            {
+                Name = group.Key.Name, RoundNumber = group.Key.RoundNumber,
+                Matches = group.Select(x => x.Match).ToArray()
+            });
 
     private bool isLoading = true;
     private bool interactiveReady;
@@ -877,6 +913,8 @@ else
 
         loadedTournamentId = TournamentId;
         fixture = null;
+        fixturePage = 1;
+        fixtureRound = null;
         matchReadVersion.Begin();
         loadingMatchId = null;
         errorMessage = null;
@@ -909,7 +947,7 @@ else
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<ITournamentFixtureService>();
             // First check whether fixtures already exist.
-            var existing = await reader.GetAsync(tournamentId);
+            var existing = await reader.GetPageAsync(tournamentId, fixturePage, fixturePageSize, fixtureRound);
             if (!readVersion.IsCurrent(request)) return;
 
             if (!existing.Succeeded || existing.Value is null)
@@ -920,10 +958,12 @@ else
                 return;
             }
 
-            if (existing.Value.FixturesGenerated)
+            if (existing.Value.FixturesGenerated || existing.Value.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
             {
                 fixture = existing.Value;
-
+                fixturePage = fixture.Page;
+                if (fixture.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
+                    qualificationRefreshVersion++;
                 return;
             }
 
@@ -957,6 +997,27 @@ else
         }
     }
 
+
+    private Task ChangeFixturePageAsync(int value)
+    {
+        if (isLoading || isMatchProcessing) return Task.CompletedTask;
+        fixturePage = value;
+        return fixture?.FixturesGenerated == true ? LoadAsync() : Task.CompletedTask;
+    }
+
+    private Task ChangeFixturePageSizeAsync(int value)
+    {
+        if (isLoading || isMatchProcessing) return Task.CompletedTask;
+        fixturePageSize = value;
+        return ChangeFixturePageAsync(1);
+    }
+
+    private Task ChangeFixtureRoundAsync(int? value)
+    {
+        if (isLoading || isMatchProcessing) return Task.CompletedTask;
+        fixtureRound = value;
+        return ChangeFixturePageAsync(1);
+    }
 
     private async Task StartSelectedMatchAsync()
     {
@@ -1020,6 +1081,8 @@ else
         isGenerateConfirmationOpen = false;
     }
 
+
+    private Task ReloadQualificationFixturesAsync() => LoadAsync();
 
     private async Task GenerateAsync()
     {
@@ -1162,7 +1225,7 @@ else
                 ScheduledAt = selectedMatch.ScheduledAt?.ToLocalTime()
             };
 
-            // Result submission model
+            // Result submission model///////////////////////////////
             resultRequest = new SubmitMatchResultRequest
             {
                 MatchId = selectedMatch.Id,
@@ -1486,19 +1549,7 @@ else
             MatchId = selectedMatch.Id,
             ScheduledAt = selectedMatch.ScheduledAt?.ToLocalTime()
         };
-
-        // Result submission model
-        resultRequest = new SubmitMatchResultRequest
-        {
-            MatchId = selectedMatch.Id,
-
-            PlayerOneScore = selectedMatch.PlayerOneScore,
-            PlayerTwoScore = selectedMatch.PlayerTwoScore,
-
-            WentToExtraTime = selectedMatch.WentToExtraTime,
-            PlayerOnePenaltyScore = selectedMatch.PlayerOnePenaltyScore,
-            PlayerTwoPenaltyScore = selectedMatch.PlayerTwoPenaltyScore
-        };
+        // Keep the modal draft attached to its EditContext until the modal closes.
     }
 
 
