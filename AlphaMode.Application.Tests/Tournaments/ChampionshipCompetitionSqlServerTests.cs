@@ -707,7 +707,7 @@ public sealed class ChampionshipCompetitionSqlServerTests(ITestOutputHelper outp
             standings, new FootballRatingService(db), actor: TestActor.Admin);
     }
 
-    private static async Task<Tournament> SeedAndQualifyAsync(ApplicationDbContext db, TournamentQualificationTests.TestClock clock,
+    internal static async Task<Tournament> SeedAndQualifyAsync(ApplicationDbContext db, TournamentQualificationTests.TestClock clock,
         Guid gameId, Player[] entrants, int target)
     {
         var now = clock.UtcNow;

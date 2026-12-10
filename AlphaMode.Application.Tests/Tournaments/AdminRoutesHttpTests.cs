@@ -1,3 +1,6 @@
+using AlphaMode.Infastructure.Persistence;
+using AlphaMode.Application.Tournaments.Services;
+using AlphaMode.Domain.Enums;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -37,10 +40,45 @@ public sealed class AdminRoutesHttpTests
             var game = TestData.Game();
             var tournament = TestData.Tournament(game);
             tournament.Slug = "authorization-fixture";
-            db.Add(tournament);
+            var draft = TestData.Tournament(game, TournamentStatus.Draft);
+            var completed = TestData.Tournament(game, TournamentStatus.Completed);
+            var qualifying = TestData.Tournament(game, TournamentStatus.Upcoming);
+            qualifying.EntryMode = TournamentEntryMode.TournamentWithQualifiers;
+            qualifying.Format = TournamentFormat.SingleElimination;
+            qualifying.RegistrationOpenDate = DateTime.UtcNow.AddDays(1);
+            qualifying.RegistrationDeadline = DateTime.UtcNow.AddDays(2);
+            qualifying.CheckInOpensUtc = DateTime.UtcNow.AddDays(3);
+            qualifying.CheckInClosesUtc = DateTime.UtcNow.AddDays(4);
+            qualifying.StartDate = DateTime.UtcNow.AddDays(5);
+            qualifying.EndDate = DateTime.UtcNow.AddDays(6);
+            qualifying.Stages.Add(new() { Ordinal = 1, Kind = TournamentStageKind.Qualification, Format = qualifying.Format });
+            qualifying.Stages.Add(new() { Ordinal = 2, Kind = TournamentStageKind.Championship, Format = qualifying.Format, RequiredEntrants = 32 });
+            draft.Slug = "authorization-draft";
+            completed.Slug = "authorization-completed";
+            qualifying.Slug = "authorization-qualification";
+            db.AddRange(tournament, draft, completed, qualifying);
             db.Roles.AddRange(new IdentityRole("Admin") { NormalizedName = "ADMIN" },
                 new IdentityRole("Player") { NormalizedName = "PLAYER" });
             await db.SaveChangesAsync();
+            var entrants = new[] { TestData.Player("A-very-long-qualification-gamer-tag"), TestData.Player("B-qualification-player"),
+                TestData.Player("C-qualification-player"), TestData.Player("D-qualification-player") };
+            db.AddRange(entrants);
+            var directMatch = TestData.Match(game, entrants[0], entrants[1], tournament);
+            directMatch.RoundNumber = 1;
+            db.Add(directMatch);
+            await db.SaveChangesAsync();
+            var clock = new TournamentQualificationTests.TestClock { UtcNow = DateTime.UtcNow.AddHours(-2) };
+            var published = await ChampionshipCompetitionSqlServerTests.SeedAndQualifyAsync(db, clock, game.Id, entrants, 2);
+            var competition = new ChampionshipCompetition(db, new SqlServerTournamentRegistrationLock(db),
+                new QualificationOptions(true), clock, TestActor.Admin);
+            Assert.True((await competition.DrawAsync(published.Id)).Succeeded);
+            Assert.True((await competition.PublishAsync(published.Id, 1)).Succeeded);
+            var matchId = await db.Matches.Where(m => m.TournamentId == published.Id && m.ChampionshipStageId != null)
+                .Select(m => m.Id).SingleAsync();
+            Assert.True((await competition.StartAsync(published.Id, matchId)).Succeeded);
+            var privateRound = await ChampionshipCompetitionSqlServerTests.SeedAndQualifyAsync(db, clock, game.Id, entrants, 2);
+            Assert.True((await competition.DrawAsync(privateRound.Id)).Succeeded);
+            var scoringEnabled = Environment.GetEnvironmentVariable("ALPHAMODE_ADMIN_UI_RESULTS") == "true";
             var admin = await AddUserAsync(db, "admin-authorization@example.test", "ADMIN");
             var player = await AddUserAsync(db, "player-authorization@example.test", "PLAYER");
 
@@ -51,11 +89,11 @@ public sealed class AdminRoutesHttpTests
             start.ArgumentList.Add(typeof(App).Assembly.Location);
             start.ArgumentList.Add("--urls");
             start.ArgumentList.Add(address.ToString());
-            start.Environment["DOTNET_ENVIRONMENT"] = "AdminAuthorizationTests";
-            start.Environment["ASPNETCORE_ENVIRONMENT"] = "AdminAuthorizationTests";
+            start.Environment["DOTNET_ENVIRONMENT"] = "Development";
+            start.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
             start.Environment["ConnectionStrings__DefaultConnection"] = connection.ConnectionString;
             start.Environment["Features__TournamentWithQualifiers"] = "true";
-            start.Environment["Championship__ResultsEnabled"] = "false";
+            start.Environment["Championship__ResultsEnabled"] = scoringEnabled ? "true" : "false";
             start.Environment["Logging__LogLevel__Default"] = "Warning";
             start.Environment["HTTP_PROXY"] = "http://127.0.0.1:1";
             start.Environment["HTTPS_PROXY"] = "http://127.0.0.1:1";
@@ -94,7 +132,7 @@ public sealed class AdminRoutesHttpTests
                 Assert.Equal(HttpStatusCode.Redirect, (await anonymous.GetAsync("/dashboard")).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await playerClient.GetAsync("/dashboard")).StatusCode);
                 if (Environment.GetEnvironmentVariable("ALPHAMODE_AUTH_TEST_BROWSER") is { Length: > 0 } browser)
-                    await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin);
+                    await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin, [tournament.Id, draft.Id, completed.Id, qualifying.Id, privateRound.Id, published.Id]);
             }
             finally
             {
@@ -111,7 +149,7 @@ public sealed class AdminRoutesHttpTests
     }
 
     private static async Task VerifyInteractiveDashboardAsync(string browser, string appDirectory, Uri address,
-        string player, string admin)
+        string player, string admin, Guid[] tournaments)
     {
         var command = new ProcessStartInfo("node") { WorkingDirectory = appDirectory, UseShellExecute = false };
         command.ArgumentList.Add("--experimental-websocket");
@@ -120,9 +158,10 @@ public sealed class AdminRoutesHttpTests
         command.ArgumentList.Add(address.ToString());
         command.ArgumentList.Add(player);
         command.ArgumentList.Add(admin);
+        foreach (var tournament in tournaments) command.ArgumentList.Add(tournament.ToString());
         command.Environment["ALPHAMODE_BROWSER_TEST_PASSWORD"] = Password;
         using var browserTest = Process.Start(command)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
         try
         {
             await browserTest.WaitForExitAsync(timeout.Token);

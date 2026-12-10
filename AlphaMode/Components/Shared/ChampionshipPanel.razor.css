@@ -1,0 +1,48 @@
+.championship-control { display:grid; gap:.8rem; padding:clamp(.85rem,2vw,1.35rem); margin-block:1rem; border:1px solid var(--adm-line); border-radius:12px; background:var(--adm-surface); color:var(--adm-text); }
+.championship-heading,.championship-round-action,summary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.65rem; }
+h2,h3,p { margin:0; }
+h2 { font:650 1.22rem Inter,sans-serif; }
+h3 { font-size:1rem; overflow-wrap:anywhere; }
+p,small,.championship-match-state { color:var(--adm-muted); }
+.championship-round-action p, .championship-editor p { color:#667085; }
+.championship-status { color:var(--adm-text); background:var(--adm-bg); border-radius:6px; padding:.28rem .55rem; font-size:.78rem; font-weight:600; }
+details { min-width:0; border:1px solid var(--adm-line); border-radius:9px; background:var(--adm-surface); }
+summary { cursor:pointer; padding:.7rem .85rem; }
+summary::before { content:"+"; color:var(--adm-primary); }
+details[open] > summary::before { content:"−"; }
+summary strong { margin-inline-end:auto; }
+.championship-round-body,.championship-finalists { border-top:1px solid var(--adm-line); padding:.65rem .85rem; }
+.championship-round-action { margin-bottom:.65rem; padding:.6rem; border-radius:7px; background:var(--adm-bg); }
+.championship-round-action button { background:var(--adm-primary); border-color:var(--adm-primary); color:#fff; }
+.championship-fixtures,.championship-finalists { margin:0; list-style:none; }
+.championship-fixtures { padding:0; }
+.championship-fixtures li { display:grid; grid-template-columns:minmax(0,2fr) minmax(4rem,.6fr) minmax(0,1.3fr) auto; align-items:center; gap:.55rem; padding:.6rem .2rem; border-bottom:1px solid var(--adm-line); }
+.championship-fixtures li:last-child { border-bottom:0; }
+.championship-players,.championship-match-state,.championship-score { display:grid; justify-items:start; gap:.24rem; min-width:0; overflow-wrap:anywhere; }
+.championship-score { font-variant-numeric:tabular-nums; }
+.championship-match-state { grid-column:3; font-size:.8rem; }
+.championship-fixtures li > button { grid-column:4; }
+.championship-finalists li { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; padding:.4rem 0; overflow-wrap:anywhere; }
+.championship-editor { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:.7rem; background:var(--adm-bg); border:1px solid var(--adm-line); border-radius:9px; padding:.85rem; }
+.championship-editor h3,.championship-editor p { grid-column:1/-1; }
+.championship-editor label { display:grid; gap:.3rem; min-width:0; overflow-wrap:anywhere; }
+.championship-editor input:not([type=checkbox]) { width:100%; min-width:0; min-height:2.65rem; padding:.4rem .55rem; background:var(--adm-surface); color:var(--adm-text); border:1px solid #8a96a8; border-radius:6px; color-scheme:light; }
+button { min-height:2.3rem; white-space:normal; border:1px solid var(--adm-line); border-radius:9px; background:var(--adm-surface); color:var(--adm-text); }
+button:hover:not(:disabled) { background:var(--adm-bg); border-color:var(--adm-primary); }
+button:disabled { cursor:not-allowed; background:#e9edf3; color:#475467; }
+:where(input,button,summary):focus-visible { outline:2px solid var(--adm-primary); outline-offset:2px; }
+@media(max-width:650px) {
+    .championship-fixtures li { grid-template-columns:minmax(0,1fr) auto; }
+    .championship-match-state { grid-column:1; }
+    .championship-fixtures li > button { grid-column:2; align-self:start; }
+}
+@media(max-width:440px) {
+    .championship-editor { grid-template-columns:minmax(0,1fr); }
+    .championship-round-action button { width:100%; }
+}
+
+.championship-control { box-shadow: 0 1px 2px #10182808; }
+details:has(.championship-round-body) summary > .championship-status { background: #e6f8ef; color: #067647; }
+details:has(.championship-round-action) summary > .championship-status { background: #fff4da; color: #92400e; }
+.championship-round-action button:hover:not(:disabled) { background: #4338ca; }
+.championship-round-action button:disabled { background: #e9edf3; border-color: var(--adm-line); color: #475467; }

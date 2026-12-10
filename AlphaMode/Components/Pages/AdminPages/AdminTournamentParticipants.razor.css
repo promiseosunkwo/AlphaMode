@@ -1,4 +1,4 @@
-﻿.participant-summary-grid {
+.participant-summary-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
@@ -7,16 +7,16 @@
 
 .participant-summary-card {
     padding: 20px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--adm-line);
     border-radius: 16px;
     /* Let the existing admin theme provide the page background */
-    background: rgba(255, 255, 255, 0.035);
+    background: var(--adm-bg);
     transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
 }
 
     .participant-summary-card:hover {
-        background: rgba(255, 255, 255, 0.055);
-        border-color: rgba(255, 255, 255, 0.13);
+        background: var(--adm-bg);
+        border-color: var(--adm-line);
         transform: translateY(-2px);
     }
 
@@ -26,7 +26,7 @@
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        opacity: 0.55;
+        color: #667085;
     }
 
     .participant-summary-card > strong {
@@ -39,7 +39,7 @@
     .participant-summary-card > small {
         display: block;
         font-size: 0.68rem;
-        opacity: 0.45;
+        color: #667085;
     }
 
 /* Readiness */
@@ -63,7 +63,7 @@
     .participant-readiness-heading p {
         margin: 0;
         font-size: 0.76rem;
-        opacity: 0.55;
+        color: #667085;
     }
 
 .readiness-number {
@@ -83,7 +83,7 @@
     .readiness-number span {
         font-size: 0.68rem;
         text-transform: uppercase;
-        opacity: 0.45;
+        color: #667085;
     }
 
 .readiness-progress {
@@ -98,7 +98,7 @@
 }
 
     .readiness-progress-heading span {
-        opacity: 0.55;
+        color: #667085;
     }
 
 .readiness-progress progress {
@@ -112,12 +112,12 @@
     gap: 20px;
     margin-top: 15px;
     padding-top: 15px;
-    border-top: 1px solid rgba(255, 255, 255, 0.055);
+    border-top: 1px solid var(--adm-line);
 }
 
     .readiness-breakdown span {
         font-size: 0.7rem;
-        opacity: 0.58;
+        color: #667085;
     }
 
     .readiness-breakdown b {
@@ -131,9 +131,9 @@
 .participant-filter {
     min-height: 40px;
     padding: 0 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--adm-line);
     border-radius: 9px;
-    background: rgba(255, 255, 255, 0.035);
+    background: var(--adm-bg);
     color: inherit;
 }
 
@@ -148,7 +148,7 @@
     display: grid;
     place-items: center;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--adm-bg);
     font-size: 0.68rem;
     font-weight: 800;
 }
@@ -171,14 +171,14 @@
 
     .participant-identity span {
         font-size: 0.7rem;
-        opacity: 0.65;
+        color: #667085;
     }
 
     .participant-identity small {
         max-width: 220px;
         overflow: hidden;
         font-size: 0.65rem;
-        opacity: 0.4;
+        color: #667085;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
@@ -197,7 +197,7 @@
     display: block;
     margin-top: 2px;
     font-size: 0.65rem;
-    opacity: 0.42;
+    color: #667085;
 }
 
 .participant-date,
@@ -212,14 +212,14 @@
 
 .participant-not-ready {
     font-size: 0.7rem;
-    opacity: 0.42;
+    color: #667085;
 }
 
 .participant-reason-row td {
     padding-top: 9px !important;
     padding-bottom: 9px !important;
     font-size: 0.68rem;
-    opacity: 0.62;
+    color: #667085;
     background: rgba(239, 68, 68, 0.025);
 }
 
@@ -238,7 +238,7 @@
 .participant-selected-player {
     padding: 13px 15px;
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.035);
+    background: var(--adm-bg);
 }
 
     .participant-selected-player span,
@@ -250,7 +250,7 @@
         margin-bottom: 3px;
         font-size: 0.65rem;
         text-transform: uppercase;
-        opacity: 0.4;
+        color: #667085;
     }
 
     .participant-selected-player strong {
@@ -289,3 +289,32 @@
         grid-template-columns: 1fr 1fr;
     }
 }
+
+.participant-summary-grid { gap:.7rem; margin-bottom:1rem; }
+.participant-summary-card,.participant-readiness { border:1px solid var(--adm-line); border-radius:10px; background:var(--adm-surface); }
+.participant-summary-card { min-width:0; padding:.85rem 1rem; }
+.participant-summary-card strong { font-variant-numeric:tabular-nums; }
+.participant-readiness { padding:clamp(.85rem,2vw,1.3rem); }
+.participant-readiness-heading h2 { margin:0 0 .35rem; font:650 1.22rem Inter,sans-serif; }
+.readiness-state { color:var(--adm-text); }
+.readiness-number { padding:.55rem .8rem; border-radius:8px; background:#eef0ff; font-variant-numeric:tabular-nums; }
+.readiness-breakdown { gap:.55rem; }
+.readiness-breakdown span { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:700px) { .participant-summary-grid,.readiness-breakdown { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+@media(max-width:1024px) {
+    .participant-table { display:block; min-width:0; }
+    .participant-table thead { position:absolute; inline-size:1px; block-size:1px; clip-path:inset(50%); overflow:hidden; }
+    .participant-table tbody { display:grid; gap:.75rem; }
+    .participant-table tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:.4rem; border:1px solid var(--adm-line); border-radius:8px; }
+    .participant-table td { min-width:0; padding:.45rem; overflow-wrap:anywhere; }
+    .participant-table td[data-label]::before { content:attr(data-label); display:block; font-size:.72rem; font-weight:600; margin-bottom:.25rem; }
+    .participant-table td:first-child,.participant-table td:last-child,.participant-table td[colspan] { grid-column:1/-1; }
+}
+
+.participant-summary-card,.participant-readiness { color:var(--adm-text); }
+.participant-summary-card > span,.participant-summary-card > small,.participant-readiness p { color:var(--adm-muted); opacity:1; }
+
+.participant-summary-card { margin-bottom:0; }
+
+.participant-summary-card,.participant-readiness { box-shadow: 0 1px 2px #10182808; }

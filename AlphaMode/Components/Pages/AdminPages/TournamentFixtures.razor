@@ -61,20 +61,13 @@ else if (fixture is null)
 }
 else
 {
-    <AdminPageHeader
-        Eyebrow="Tournament management"
+    <AdminTournamentHeader TournamentId="TournamentId" Fixtures="true"
         Title="@fixture.TournamentName"
         Description="@GetHeaderDescription()">
 
         <Actions>
 
-            <button type="button"
-                    class="adm-button secondary"
-                    @onclick="BackToParticipants">
-                Participants
-            </button>
-
-            @if (!fixture.FixturesGenerated && fixture.EntryMode == TournamentEntryMode.DirectEntry)
+@if (!fixture.FixturesGenerated && fixture.EntryMode == TournamentEntryMode.DirectEntry)
             {
                 <button type="button"
                         class="adm-button primary"
@@ -86,10 +79,10 @@ else
 
         </Actions>
 
-    </AdminPageHeader>
+    </AdminTournamentHeader>
 
 
-    <section class="fixture-summary-grid">
+    <section class="fixture-summary-grid" aria-label="Fixture summary">
 
         <article class="adm-panel fixture-summary-card">
             <span>Format</span>
@@ -115,13 +108,13 @@ else
             <strong>
                 @(fixture.FixturesGenerated
                     ? "Generated"
-                    : "Preview")
+                    : fixture.EntryMode == TournamentEntryMode.DirectEntry ? "Preview" : "Awaiting fixtures")
             </strong>
 
             <small>
                 @(fixture.FixturesGenerated
                     ? "saved tournament fixtures"
-                    : "not saved yet")
+                    : fixture.EntryMode == TournamentEntryMode.DirectEntry ? "not saved yet" : "qualification stage")
             </small>
         </article>
 
@@ -207,6 +200,7 @@ else
                                     <strong>
                                         @match.PlayerOneName
                                     </strong>
+                                    @if (match.WinnerId.HasValue && match.WinnerId == match.PlayerOneId) { <small class="fixture-winner">Winner</small> }
                                 </div>
 
                                 <div class="fixture-versus">
@@ -215,6 +209,7 @@ else
                                         <strong>
                                             @match.PlayerOneScore - @match.PlayerTwoScore
                                         </strong>
+                                        @if (match.PlayerOnePenaltyScore.HasValue && match.PlayerTwoPenaltyScore.HasValue) { <small>@match.PlayerOnePenaltyScore–@match.PlayerTwoPenaltyScore pens</small> }
                                     }
                                     else
                                     {
@@ -232,9 +227,12 @@ else
                                     <strong>
                                         @match.PlayerTwoName
                                     </strong>
+                                    @if (match.WinnerId.HasValue && match.WinnerId == match.PlayerTwoId) { <small class="fixture-winner">Winner</small> }
                                 </div>
 
                                 <div class="fixture-match-actions">
+                                    @if (match.ScheduledAt is DateTime scheduled) { <small>@scheduled.ToString("dd MMM HH:mm") UTC</small> }
+                                    @if (match.UnderReview) { <strong class="fixture-review">Under review</strong> }
 
                                     @if (match.IsBye)
                                     {
@@ -282,7 +280,7 @@ else
 }
 
 
-<AdminModal
+<AdminModal TournamentStyle="true"
     IsOpen="@isManageMatchOpen"
     Eyebrow="Match management"
     Title="@GetMatchModalTitle()"
@@ -361,7 +359,7 @@ else
                             disabled="@isMatchProcessing"
                                 @onclick="ScheduleSelectedMatchAsync">
                         Save schedule
-                    </button>  
+                    </button>
                 </div>
             }
 
@@ -702,7 +700,7 @@ else
 </AdminModal>
 
 
-<AdminModal IsOpen="@isCorrectionModalOpen"
+<AdminModal TournamentStyle="true" IsOpen="@isCorrectionModalOpen"
             Eyebrow="Match administration"
             Title="Correct match result"
             EditContext="@correctionEditContext"
@@ -822,7 +820,7 @@ else
 </AdminModal>
 
 
-<ConfirmDialog
+<ConfirmDialog TournamentStyle="true"
     IsOpen="@isGenerateConfirmationOpen"
     Title="Generate tournament fixtures?"
     Message="@GetGenerateConfirmationMessage()"
@@ -1510,7 +1508,7 @@ else
 
             return;
         }
-    
+
         selectedCorrectionMatch = match;
 
         correctionModel = new CorrectMatchResultRequest
@@ -1529,7 +1527,7 @@ else
     }
 
 
-    // Refresh 
+    // Refresh
     private async Task RefreshSelectedMatchAsync()
     {
         if (selectedMatch is null)
@@ -1594,7 +1592,7 @@ else
         &&
         match.PlayerTwoId.HasValue;
     }
-    
+
 
     private static bool CanEnterResult(MatchDetailsDto match)
     {

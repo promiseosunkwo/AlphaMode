@@ -1,11 +1,11 @@
-﻿@if (IsOpen)
+@if (IsOpen)
 {
     <div class="confirm-overlay"
          @onclick="HandleOverlayClick">
 
-        <div class="confirm-dialog"
+        <div class="confirm-dialog @(TournamentStyle ? "tournament-confirm" : null)"
              role="alertdialog"
-             aria-modal="true"
+             aria-modal="true" tabindex="@(TournamentStyle ? "-1" : null)"
              aria-labelledby="confirm-title"
              aria-describedby="confirm-message"
              @onclick:stopPropagation="true">
@@ -68,6 +68,7 @@
 }
 
 @code {
+    [Parameter] public bool TournamentStyle { get; set; }
     [Parameter]
     public bool IsOpen { get; set; }
 

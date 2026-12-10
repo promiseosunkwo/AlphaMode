@@ -18,7 +18,7 @@
         }
         else if (available)
         {
-            <section class="qualification-panel @(Personal ? "qualification-panel-player" : null)">
+            <section class="qualification-panel @(Management ? "qualification-panel-admin" : null) @(Personal ? "qualification-panel-player" : null)">
                 <header>
                     <h2>Knockout qualification</h2>
                     <p>@finalists of @target championship places confirmed</p>
@@ -45,6 +45,7 @@
                 }
                 else
                 {
+                    <div class="qualification-round-controls">
                     <label>
                         Qualification round
                         <select value="@roundId" @onchange="SelectRoundAsync">
@@ -54,13 +55,16 @@
                             }
                         </select>
                     </label>
-                    <p>@completedMatches of @totalMatches matches resolved</p>
+                    <p>@completedMatches of @totalMatches matches resolved
+                        @if (Management && canManage) { <span class="qualification-round-status">@(rounds.FirstOrDefault(r => r.Id == roundId)?.Published == true ? "Published" : "Private")</span> <span class="qualification-round-byes">@structuralByes byes</span> }
+                    </p>
                     @if (canManage && rounds.Single(r => r.Id == roundId) is { Published: false })
                     {
                         <button type="button" class="adm-button primary" disabled="@busy"
                                 @onclick="() => RunAsync(() => Competition.PublishAsync(TournamentId, roundId))">Publish round</button>
                     }
-                    @if (canManage)
+                    </div>
+                    @if (canManage && finalists == 0)
                     {
                         <label>
                             Reason for eligibility or dispute decision
@@ -71,15 +75,14 @@
                         @foreach (var item in assignments.Items)
                         {
                             <li @key="item.RegistrationId">
-                                <strong>@item.Player @(item.IsCurrentPlayer ? "(you)" : "")</strong>
-                                <span>@Outcome(item)</span>
-                                @if (item.Opponent is not null)
-                                {
-                                    <span>vs @item.Opponent</span>
-                                }
+                                <div class="qualification-entrant"><strong>@item.Player @(item.IsCurrentPlayer ? "(you)" : "")</strong>
+                                    @if (Management && item.Opponent is not null) { <span>vs @item.Opponent</span> }
+                                </div>
+                                <span class="qualification-outcome">@Outcome(item)</span>
+                                @if (!Management && item.Opponent is not null) { <span>vs @item.Opponent</span> }
                                 @if (item.Score is not null)
                                 {
-                                    <span>@item.Score</span>
+                                    <span class="qualification-score">@item.Score</span>
                                 }
                                 @if (canManage && finalists == 0)
                                 {
@@ -122,6 +125,7 @@
     [Parameter] public int RefreshVersion { get; set; }
     [Parameter] public EventCallback OnChanged { get; set; }
 
+    private int structuralByes;
     private bool available, loading, loadFailed, busy, canManage, rosterLocked, isFinalist;
     private int target, finalists, eligible, page = 1, totalMatches, completedMatches;
     private int? shortfall;
@@ -200,6 +204,7 @@
             var query = db.QualificationAssignments.AsNoTracking().Where(a => a.RoundId == roundId &&
                 (!Personal || userId != null && a.Participant.Registration.Player.UserId == userId));
             var count = await query.CountAsync();
+            if (Management && canManage) structuralByes = await query.CountAsync(a => a.MatchId == null);
             const int pageSize = 20;
             page = Math.Clamp(page, 1, Math.Max(1, (count + pageSize - 1) / pageSize));
             var data = await query.OrderBy(a => a.Position).ThenBy(a => a.RegistrationId)
@@ -222,7 +227,7 @@
                 a.MatchSide, a.Player, a.IsCurrent, a.Opponent, a.Status, a.Winner, a.Disputed, a.Excluded,
                 a.Status == MatchStatus.Completed && a.ResultType == MatchResultType.Played &&
                     a.One is int home && a.Two is int away
-                    ? FormatScore(home, away, a.IsCurrent && a.IsAway)
+                    ? FormatScore(home, away, a.IsCurrent && a.IsAway && !Management)
                     : null)).ToList(), page, pageSize, count);
         }
         catch (Exception ex)

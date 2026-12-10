@@ -1,4 +1,4 @@
-﻿.confirm-overlay {
+.confirm-overlay {
     position: fixed;
     inset: 0;
     z-index: 100000;
@@ -225,3 +225,13 @@
         animation-duration: 1.2s;
     }
 }
+
+.confirm-dialog.tournament-confirm { background:var(--adm-surface); border:1px solid var(--adm-line); color:var(--adm-text); }
+.tournament-confirm h2 { color:var(--adm-text); }
+.tournament-confirm p { color:var(--adm-muted); }
+.tournament-confirm button:focus-visible { outline:2px solid var(--adm-primary); outline-offset:2px; }
+
+.tournament-confirm .confirm-close, .tournament-confirm .confirm-button.cancel { color: var(--adm-text); }
+.tournament-confirm .confirm-button.cancel { background: var(--adm-surface); border-color: var(--adm-line); }
+.tournament-confirm .confirm-close:hover, .tournament-confirm .confirm-button.cancel:hover { background: var(--adm-bg); color: var(--adm-text); }
+.tournament-confirm .confirm-icon { color: #b42318; }

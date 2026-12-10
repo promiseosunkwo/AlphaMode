@@ -297,7 +297,7 @@
 </section>
 
 
-    <AdminModal IsOpen="@showModal"
+    <AdminModal TournamentStyle="true" IsOpen="@showModal"
                 Eyebrow="Tournament management"
                 Title="@ModalTitle"
                 EditContext="@editContext"
@@ -577,7 +577,7 @@
 </AdminModal>
 
 
-<ConfirmDialog
+<ConfirmDialog TournamentStyle="true"
     IsOpen="@showDeleteConfirmation"
     Title="Delete tournament?"
     Message="@deleteConfirmationMessage"
@@ -588,7 +588,7 @@
     OnCancel="CancelDelete" />
 
 
-<ConfirmDialog IsOpen="@isLifecycleConfirmationOpen"
+<ConfirmDialog TournamentStyle="true" IsOpen="@isLifecycleConfirmationOpen"
                Title="@lifecycleConfirmTitle"
                Message="@lifecycleConfirmMessage"
                ConfirmText="@lifecycleConfirmButtonText"

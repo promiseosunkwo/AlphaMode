@@ -1,0 +1,27 @@
+<header class="tournament-workspace-header">
+    <div class="tournament-workspace-heading">
+        <div>
+            <div class="tournament-title"><h1>@Title</h1>
+                @if (Status is not null) { <span class="tournament-status">@Status</span> }
+            </div>
+            <p>@Description</p>
+        </div>
+        @if (Actions is not null)
+        {
+            <div class="tournament-workspace-actions">@Actions</div>
+        }
+    </div>
+    <nav aria-label="Tournament management">
+        <a href="@($"/admin/tournaments/{TournamentId}/participants")" aria-current="@(Fixtures ? null : "page")">Participants</a>
+        <a href="@($"/admin/tournaments/{TournamentId}/fixtures")" aria-current="@(Fixtures ? "page" : null)">Fixtures</a>
+    </nav>
+</header>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? Status { get; set; }
+    [Parameter] public Guid TournamentId { get; set; }
+    [Parameter] public bool Fixtures { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+}

@@ -2,9 +2,9 @@
 {
     <div class="adm-modal-backdrop" @onclick="CloseAsync">
 
-        <section class="adm-modal"
+        <section class="adm-modal @(TournamentStyle ? "tournament-modal" : null)"
                  role="dialog"
-                 aria-modal="true"
+                 aria-modal="true" tabindex="@(TournamentStyle ? "-1" : null)"
                  aria-labelledby="admin-modal-title"
                  @onclick:stopPropagation="true">
 
@@ -58,6 +58,7 @@
 }
 
 @code {
+    [Parameter] public bool TournamentStyle { get; set; }
     [Parameter]
     public bool IsOpen { get; set; }
 

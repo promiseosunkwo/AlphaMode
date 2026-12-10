@@ -7,11 +7,13 @@
 @inject AuthenticationStateProvider Authentication
 @inject ILogger<ChampionshipPanel> Logger
 
-<section class="portal-panel">
-    <h2>Championship</h2>
+<section class="championship-control" aria-labelledby="championship-control-title" aria-busy="@busy">
+    <header class="championship-heading"><h2 id="championship-control-title">Championship</h2>
+        @if (overview is not null) { <span class="championship-status">@(overview.ResultsEnabled ? "Scoring enabled" : "Scoring disabled")</span> }
+    </header>
     @if (!string.IsNullOrWhiteSpace(message))
     {
-        <p role="status">@message</p>
+        <p class="championship-notice" role="status">@message</p>
     }
     @if (overview is not null)
     {
@@ -29,10 +31,7 @@
         }
         else
         {
-            @if (!overview.ResultsEnabled)
-            {
-                <p>Championship score entry and correction are disabled.</p>
-            }
+
             @if (overview.ProvisionalChampion is string champion)
             {
                 @if (overview.Confirmed)
@@ -56,17 +55,20 @@
             @foreach (var round in overview.Rounds)
             {
                 <details @key="round.Number" open="@(round.Number == selectedRound || (selectedRound is null && round == overview.Rounds.FirstOrDefault(r => r.PublishedAtUtc is null)) || (selectedRound is null && round == overview.Rounds.LastOrDefault(r => r.PublishedAtUtc is not null)))">
-                    <summary>Round @round.Number · @(round.PublishedAtUtc.HasValue ? "Published" : "Private")</summary>
+                    <summary><strong>Round @round.Number</strong><span class="championship-status">@(round.PublishedAtUtc.HasValue ? "Published" : "Private")</span></summary>
+                    <div class="championship-round-body">
                     @if (!round.PublishedAtUtc.HasValue)
                     {
+                        <div class="championship-round-action">
                         @if (round.PublicationBlockedReason is string blocked)
                         {
                             <p>@blocked</p>
                         }
                         <button type="button" class="adm-table-action" disabled="@(busy || round.PublicationBlockedReason is not null)"
                                 @onclick="() => PublishAsync(round.Number)">Publish round @round.Number</button>
+                        </div>
                     }
-                    <ul>
+                    <ul class="championship-fixtures">
                         @foreach (var node in round.Nodes)
                         {
                             <li>
@@ -76,11 +78,15 @@
                                 }
                                 else
                                 {
-                                    <span>@(node.One ?? "Pending") vs @(node.Two ?? "Pending")</span>
+                                    <div class="championship-players"><span>@(node.One ?? "Pending")</span><span>@(node.Two ?? "Pending")</span></div>
                                     @if (node.HomeScore.HasValue)
                                     {
-                                        <span> · @node.HomeScore–@node.AwayScore</span>
+                                        <div class="championship-score"><strong>@node.HomeScore–@node.AwayScore</strong>
+                                            @if (node.HomePenalties.HasValue) { <small>@node.HomePenalties–@node.AwayPenalties pens</small> }
+                                        </div>
                                     }
+                                    <div class="championship-match-state">
+                                    <span class="championship-status">@(node.Status?.ToString() ?? "Pending")</span>
                                     @if (node.Dispute is not null || node.DoubleDefault)
                                     {
                                         <strong> · Under review</strong>
@@ -89,10 +95,11 @@
                                     {
                                         <span> · @winner advances</span>
                                     }
-                                    else if (node.ScheduledAt is DateTime time)
+                                    @if (node.ScheduledAt is DateTime time)
                                     {
                                         <span> · @time.ToString("dd MMM yyyy HH:mm") UTC</span>
                                     }
+                                    </div>
                                     @if (!overview.Confirmed && round.PublishedAtUtc.HasValue && node.MatchId.HasValue)
                                     {
                                         <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => SelectMatch(node, round.Number)">Manage</button>
@@ -101,12 +108,13 @@
                             </li>
                         }
                     </ul>
+                    </div>
                 </details>
             }
 
             <details>
-                <summary>Confirmed finalists</summary>
-                <ul>
+                <summary><strong>Confirmed finalists</strong><span class="championship-status">@overview.Finalists.Count</span></summary>
+                <ul class="championship-finalists">
                     @foreach (var entrant in overview.Finalists.OrderBy(x => x.Seed))
                     {
                         <li>
@@ -129,6 +137,7 @@
 
     @if (selectedMatch is { MatchId: Guid matchId } match)
     {
+        <section class="championship-editor" aria-label="Match management">
         <h3>@match.One vs @match.Two</h3>
         @if (match.Dispute is not null)
         {
@@ -165,12 +174,15 @@
             <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ForfeitAsync(matchId, match.PlayerTwoId)">@match.Two forfeits</button>
             <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ForfeitAsync(matchId, null)">Record double default</button>
         }
+        </section>
     }
     @if (selectedFinalist is { } finalist)
     {
+        <section class="championship-editor" aria-label="Finalist management">
         <h3>Exclude @finalist.Name</h3>
         <label>Decision reason <input @bind="reason" maxlength="500" /></label>
         <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ExcludeAsync(finalist.RegistrationId)">Confirm exclusion</button>
+        </section>
     }
 </section>
 

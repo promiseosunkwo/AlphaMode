@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { readFile, mkdtemp } = require('node:fs/promises');
+const { readFile, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const [browser, app, player, admin] = process.argv.slice(2);
+const [browser, app, player, admin, ...tournaments] = process.argv.slice(2);
 const password = process.env.ALPHAMODE_BROWSER_TEST_PASSWORD;
 
 async function until(check, label) {
@@ -91,6 +91,79 @@ async function verify() {
         await waitPath('/admin/dashboard');
         await until(() => contains('Draft tournaments'), 'Admin dashboard data did not load in the interactive circuit');
         assert.equal(await contains('Active players'), true);
+        const dashboardSurface = await evaluate("getComputedStyle(document.querySelector('.adm-panel')).backgroundColor");
+        const dashboardBackground = await evaluate("getComputedStyle(document.querySelector('.adm-shell')).backgroundColor");
+        assert.equal(dashboardSurface, 'rgb(255, 255, 255)');
+        const artifacts = process.env.ALPHAMODE_ADMIN_UI_SCREENSHOTS;
+        if (artifacts) await mkdir(artifacts, { recursive: true });
+        for (let index = 0; index < tournaments.length; index++) {
+            for (const route of ['participants', 'fixtures']) {
+                const path = '/admin/tournaments/' + tournaments[index] + '/' + route;
+                await navigate(path);
+                await waitPath(path);
+                try {
+                    await until(() => evaluate("!!document.querySelector('.tournament-workspace-header')"), 'Tournament workspace did not render');
+                } catch (error) {
+                    if (artifacts) {
+                        const screenshot = await cdp.call('Page.captureScreenshot', { format: 'png' });
+                        await writeFile(join(artifacts, index + '-' + route + '-failure.png'), Buffer.from(screenshot.data, 'base64'));
+                    }
+                    throw new Error(index + ' ' + route + ': ' + error.message);
+                }
+                await until(() => evaluate("getComputedStyle(document.querySelector('.tournament-workspace-header')).backgroundColor === 'rgb(255, 255, 255)'"), 'Admin tournament header did not use the white Admin surface');
+                assert.equal(await evaluate("getComputedStyle(document.querySelector('.adm-shell')).backgroundColor"), dashboardBackground);
+                const surfaces = route === 'participants'
+                    ? '.tournament-workspace-header, .participant-readiness, .participant-summary-card'
+                    : '.tournament-workspace-header, .fixture-summary-card, .qualification-panel-admin, .championship-control';
+                assert.equal(await evaluate("Array.from(document.querySelectorAll(" + JSON.stringify(surfaces) +
+                    ")).every(card => getComputedStyle(card).backgroundColor === " + JSON.stringify(dashboardSurface) + ")"), true);
+                const current = await evaluate("document.querySelector('.tournament-workspace-header [aria-current=page]').textContent.trim()");
+                assert.equal(current.toLowerCase(), route);
+                if (route === 'participants') await until(() => contains('Tournament readiness'), 'Readiness did not render');
+                if (route === 'fixtures' && index >= 3) {
+                    await until(() => contains('Knockout qualification'), 'Qualification did not render');
+                    await until(() => contains('Championship'), 'Championship did not render');
+                }
+                if (route === 'fixtures' && index === 0) {
+                    const manage = '.fixture-manage-button';
+                    await until(() => evaluate("!!document.querySelector('" + manage + "')"), 'DirectEntry fixture management missing');
+                    await evaluate("document.querySelector('" + manage + "').focus(); document.querySelector('" + manage + "').click()");
+                    await until(() => evaluate("!!document.activeElement.closest('.tournament-modal')"), 'Fixture dialog did not take focus');
+                    assert.equal(await evaluate("getComputedStyle(document.querySelector('.tournament-modal')).backgroundColor"), dashboardSurface);
+                    await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+                    await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+                    await until(() => evaluate("!document.querySelector('.tournament-modal') && document.activeElement.matches('" + manage + "')"), 'Fixture dialog did not close and restore focus');
+                }
+                if (route === 'fixtures' && index === 4) {
+                    await until(() => contains('Publish round 1'), 'Private round control missing');
+                    assert.equal(await evaluate("getComputedStyle(document.querySelector('.championship-control summary .championship-status')).backgroundColor"), 'rgb(255, 244, 218)');
+                }
+                if (route === 'fixtures' && index === 5) {
+                    await until(() => evaluate("Array.from(document.querySelectorAll('.championship-control summary')).some(s => s.innerText.includes('Published'))"), 'Published championship round missing');
+                    assert.equal(await evaluate("getComputedStyle(document.querySelector('.championship-control summary .championship-status')).backgroundColor"), 'rgb(230, 248, 239)');
+                    await until(() => evaluate("!!document.querySelector('.championship-control .championship-fixtures button')"), 'Championship management action missing');
+                    await evaluate("document.querySelector('.championship-control .championship-fixtures button').click()");
+                    await until(() => evaluate("!!document.querySelector('.championship-editor')"), 'Championship management did not open');
+                    assert.equal(await contains('Submit result'), process.env.ALPHAMODE_ADMIN_UI_RESULTS === 'true');
+                }
+                for (const width of [1440, 1024, 768, 390]) {
+                    await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+                    await delay(80);
+                    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, path + ' overflows at ' + width);
+                    if (artifacts) {
+                        const screenshot = await cdp.call('Page.captureScreenshot', { format: 'png' });
+                        await writeFile(join(artifacts, index + '-' + route + '-' + width + '.png'), Buffer.from(screenshot.data, 'base64'));
+                        if (route === 'fixtures' && index >= 4 && [1440, 390].includes(width)) {
+                            await evaluate("document.querySelector('.championship-control').scrollIntoView({block:'start',behavior:'instant'})");
+                            const championship = await cdp.call('Page.captureScreenshot', { format: 'png' });
+                            await writeFile(join(artifacts, index + '-championship-' + width + '.png'), Buffer.from(championship.data, 'base64'));
+                            await evaluate("window.scrollTo({top:0,behavior:'instant'})");
+                        }
+                    }
+                }
+            }
+        }
+        if (tournaments.length) console.log('Admin tournament workspaces passed four viewport widths.');
         console.log('Anonymous challenged, Player denied, Admin interactive dashboard data rendered.');
     } finally {
         if (cdp) cdp.close();

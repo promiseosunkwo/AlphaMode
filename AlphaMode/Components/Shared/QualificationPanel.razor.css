@@ -70,3 +70,27 @@
     padding-block: .4rem;
     border-color: var(--portal-border, rgba(255, 255, 255, .075));
 }
+
+.qualification-panel-admin { margin-block:1rem; padding:clamp(.85rem,2vw,1.35rem); border:1px solid var(--adm-line); border-radius:12px; background:var(--adm-surface); color:var(--adm-text); }
+.qualification-panel-admin h2 { font:650 1.22rem Inter,sans-serif; }
+.qualification-panel-admin .qualification-round-controls { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:.65rem; padding:.7rem; background:var(--adm-bg); border:1px solid var(--adm-line); border-radius:8px; margin-block:.65rem; }
+.qualification-panel-admin label { display:grid; gap:.35rem; }
+.qualification-panel-admin select,.qualification-panel-admin textarea { min-height:2.5rem; max-width:100%; padding:.45rem .6rem; background:var(--adm-surface); color:var(--adm-text); border:1px solid #8a96a8; border-radius:6px; }
+.qualification-panel-admin .qualification-assignments li { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) auto; align-items:center; gap:.4rem .75rem; padding:.65rem; }
+.qualification-panel-admin .qualification-entrant { display:grid; gap:.2rem; min-width:0; overflow-wrap:anywhere; }
+.qualification-panel-admin .qualification-actions { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:.35rem; }
+.qualification-panel-admin .qualification-score { color:var(--adm-text); font-weight:700; font-variant-numeric:tabular-nums; }
+.qualification-panel-admin .qualification-outcome { justify-self:start; background:var(--adm-bg); color:var(--adm-text); border-radius:6px; padding:.24rem .45rem; font-size:.78rem; }
+.qualification-panel-admin :where(select,textarea,button):focus-visible { outline:2px solid var(--adm-primary); outline-offset:2px; }
+@media(max-width:540px) { .qualification-panel-admin .qualification-assignments li { grid-template-columns:minmax(0,1fr) auto; } }
+
+.qualification-panel-admin .qualification-round-status,.qualification-panel-admin .qualification-round-byes { display:inline-block; margin-inline-start:.4rem; padding:.25rem .45rem; border-radius:6px; background:var(--adm-bg); color:var(--adm-text); font-size:.78rem; }
+
+.qualification-panel:not(.qualification-panel-admin) :is(.qualification-round-controls,.qualification-entrant) { display:contents; }
+
+.qualification-panel-admin { box-shadow: 0 1px 2px #10182808; }
+.qualification-panel-admin p, .qualification-panel-admin .qualification-entrant span { color: var(--adm-muted); }
+.qualification-panel-admin .qualification-round-controls p { color: #667085; }
+.qualification-panel-admin .qualification-assignments li { border-color: var(--adm-line); }
+.qualification-panel-admin .qualification-round-status { background: #e6f8ef; color: #067647; }
+.qualification-panel-admin .qualification-round-controls:has(button) .qualification-round-status { background: #fff4da; color: #92400e; }

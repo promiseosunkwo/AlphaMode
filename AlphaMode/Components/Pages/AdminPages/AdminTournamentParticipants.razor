@@ -54,35 +54,15 @@ else if (pageData is null)
 }
 else
 {
-    <AdminPageHeader
-        Eyebrow="Tournament management"
-        Title="@pageData.Tournament.TournamentName"
-        Description="@GetTournamentDescription()">
-
-        <Actions>
-
-            <button type="button"
-                    class="adm-button secondary"
-                    @onclick="BackToTournaments">
-                Back
-            </button>
-
-            <button type="button"
-                    class="adm-button primary"
-                    @onclick="GoToFixtures">    @* ////////////////////////////////////////////////////////////*@
-                Generate fixtures
-            </button>
-
-        </Actions>
-
-    </AdminPageHeader>
+    <AdminTournamentHeader TournamentId="TournamentId" Title="@pageData.Tournament.TournamentName"
+                           Description="@GetTournamentDescription()" Status="@pageData.Tournament.TournamentStatus.ToString()" />
 
 
     @* ============================================= *@
     @* READINESS SUMMARY                             *@
     @* ============================================= *@
 
-    <section class="participant-summary-grid">
+    <section class="participant-summary-grid" aria-label="Registration summary">
 
         <article class="adm-panel participant-summary-card">
             <span>Total registrations</span>
@@ -129,11 +109,9 @@ else
 
             <div>
 
-                <span class="adm-eyebrow">Tournament readiness</span>
+                <h2>Tournament readiness</h2>
 
-                <h2>
-                    @GetReadinessTitle()
-                </h2>
+                <strong class="readiness-state">@GetReadinessTitle()</strong>
 
                 <p>
                     @GetReadinessDescription()
@@ -192,7 +170,7 @@ else
 
             </div>
 
-            <progress value="@pageData.Tournament.CheckedIn"
+            <progress aria-label="Player check-in progress" value="@pageData.Tournament.CheckedIn"
                       max="@GetConfirmedProgressMaximum()">
             </progress>
 
@@ -287,7 +265,7 @@ else
         {
             <div class="adm-table-wrap">
 
-                <table class="adm-table">
+                <table class="adm-table participant-table" aria-label="Tournament participants">
 
                     <thead>
                         <tr>
@@ -307,7 +285,7 @@ else
                         {
                             <tr @key="participant.RegistrationId">
 
-                                <td>
+                                <td data-label="Player">
 
                                     <div class="adm-person">
 
@@ -358,7 +336,7 @@ else
                                 </td>
 
 
-                                <td>
+                                <td data-label="Ranking">
 
                                     <strong>
                                         @participant.RankingPoints.ToString("N0")
@@ -371,7 +349,7 @@ else
                                 </td>
 
 
-                                <td>
+                                <td data-label="Status">
 
                                     <span class="@GetStatusClass(
                                         participant.Status)">
@@ -382,7 +360,7 @@ else
                                 </td>
 
 
-                                <td>
+                                <td data-label="Registered">
 
                                     <span class="participant-date">
                                         @participant.RegisteredAt.ToLocalTime().ToString("dd MMM yyyy")
@@ -395,7 +373,7 @@ else
                                 </td>
 
 
-                                <td>
+                                <td data-label="Check-in">
 
                                     @if (participant.CheckedInAt.HasValue)
                                     {
@@ -415,7 +393,7 @@ else
                                 </td>
 
 
-                                <td>
+                                <td data-label="Eligibility">
 
                                     @if (participant.IsEligibleForFixtures)
                                     {
@@ -433,7 +411,7 @@ else
                                 </td>
 
 
-                                <td>
+                                <td data-label="Actions">
 
                                     <div class="adm-row-actions">
 
@@ -536,7 +514,7 @@ else
 @* CONFIRM DIALOG                                    *@
 @* ================================================= *@
 
-<ConfirmDialog
+<ConfirmDialog TournamentStyle="true"
     IsOpen="@isConfirmOpen"
     Title="@confirmTitle"
     Message="@confirmMessage"
@@ -552,7 +530,7 @@ else
 @* DISQUALIFY MODAL                                  *@
 @* ================================================= *@
 
-<AdminModal
+<AdminModal TournamentStyle="true"
     IsOpen="@isDisqualifyOpen"
     Eyebrow="Participant action"
     Title="@(recordingQualificationWithdrawal ? "Record qualification withdrawal" : "Disqualify player")"
@@ -1153,7 +1131,7 @@ else
 
     private string GetReadinessDescription()
     {
-        if (IsQualifying) return "Only active, checked-in players enter the qualification roster. The championship roster is filled in a later milestone.";
+        if (IsQualifying) return "Only active, checked-in players enter the qualification roster. Qualification determines the championship roster.";
         if (pageData is null) return string.Empty;
 
         if (pageData.Tournament.EligiblePlayers == 0 && pageData.Tournament.Registered > 0)

@@ -2,3 +2,43 @@
 @media(max-width:1050px){.adm-stats-grid{grid-template-columns:1fr 1fr}.adm-card-grid{grid-template-columns:1fr}}
 @media(max-width:780px){.adm-sidebar{transform:translateX(-100%);transition:.2s}.adm-workspace{margin-left:0;width:100%}.adm-menu-button{display:block;cursor:pointer}.adm-nav-toggle:checked~.adm-sidebar{transform:none}.adm-nav-toggle:checked~.adm-nav-scrim{display:block;position:fixed;inset:0;background:#10182888;z-index:40}.adm-global-search kbd,.adm-admin-identity div{display:none}.adm-content{padding:20px 15px}.adm-page-header{align-items:flex-start;flex-direction:column}.adm-dashboard-grid,.adm-settings-grid{grid-template-columns:1fr}.adm-stats-grid{grid-template-columns:1fr 1fr}.adm-game-card{grid-template-columns:42px 1fr}.adm-card-actions{grid-column:1/-1;flex-direction:row}.adm-form-grid{grid-template-columns:1fr}.adm-form-grid .span-2{grid-column:auto}}
 @media(max-width:480px){.adm-stats-grid{grid-template-columns:1fr}.adm-topbar{padding:0 14px}.adm-global-search{min-width:0}.adm-page-actions{width:100%;flex-wrap:wrap}.adm-toolbar{align-items:stretch;flex-direction:column}.adm-search{min-width:0}.adm-result-count{margin-left:0}.adm-match-row{grid-template-columns:8px 1fr auto}.adm-match-row .right{grid-column:2/-1}.adm-notification-list article{grid-template-columns:38px 1fr}.adm-notification-list .adm-icon-button{grid-column:2}}
+
+/* Keep tournament notifications and resource messages on the Admin surface. */
+.adm-content:has(.tournament-workspace-header) .alpha-toast {
+    background: var(--adm-surface);
+    border-color: var(--adm-line);
+    box-shadow: 0 10px 24px #1018281a;
+}
+.adm-content:has(.tournament-workspace-header) :is(.toast-title, .toast-close:hover) { color: var(--adm-text); }
+.adm-content:has(.tournament-workspace-header) :is(.toast-message, .toast-close) { color: var(--adm-muted); }
+.adm-content:has(.tournament-workspace-header) .toast-success .toast-icon { color: #067647; }
+.adm-content:has(.tournament-workspace-header) .toast-warning .toast-icon { color: #92400e; }
+.adm-content:has(.tournament-workspace-header) .toast-error .toast-icon { color: #b42318; }
+.adm-content:has(.tournament-workspace-header) .toast-info .toast-icon { color: var(--adm-primary); }
+.adm-content:has(.tournament-workspace-header) .resource-state {
+    background: var(--adm-surface);
+    border-color: var(--adm-line);
+    color: var(--adm-text);
+}
+.adm-content:has(.tournament-workspace-header) .resource-state p { color: var(--adm-muted); }
+.adm-content:has(.tournament-workspace-header) .public-pagination { color: #667085; }
+.adm-content:has(.tournament-workspace-header) .public-pagination :is(button, select) {
+    color: var(--adm-text);
+    background: var(--adm-surface);
+    border-color: var(--adm-line);
+    color-scheme: light;
+}
+.adm-content:has(.tournament-workspace-header) .public-pagination button:is(.active, :hover:not(:disabled)) {
+    color: #fff;
+    background: var(--adm-primary);
+    border-color: var(--adm-primary);
+}
+.adm-content:has(.tournament-workspace-header) .public-pagination button:disabled {
+    opacity: 1;
+    color: #667085;
+    background: #e9edf3;
+}
+.adm-content:has(.tournament-workspace-header) .public-pagination :is(button, select):focus-visible {
+    outline: 2px solid var(--adm-primary);
+    outline-offset: 2px;
+}

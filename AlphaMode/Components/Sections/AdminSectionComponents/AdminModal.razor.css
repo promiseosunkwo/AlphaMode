@@ -1,0 +1,8 @@
+.tournament-modal { color:var(--adm-text); background:var(--adm-surface); border:1px solid var(--adm-line); max-height:min(90dvh, 820px); }
+.tournament-modal .adm-modal-header,.tournament-modal .adm-modal-footer { padding: .85rem clamp(.75rem, 3vw, 1.3rem); gap:.6rem; flex-wrap:wrap; }
+.tournament-modal .adm-modal-body { padding: clamp(.8rem, 3vw, 1.3rem); }
+.tournament-modal ::deep :where(label,legend) { color:var(--adm-text); }
+.tournament-modal ::deep :where(input:not([type=checkbox]):not([type=radio]),select,textarea) { min-height:2.65rem; max-width:100%; min-width:0; background:var(--adm-surface); color:var(--adm-text); border:1px solid #8a96a8; border-radius:7px; color-scheme:light; }
+.tournament-modal ::deep :where(input,select,textarea,button):focus-visible { outline:2px solid var(--adm-primary); outline-offset:2px; }
+.tournament-modal ::deep .validation-message { color:#b42318; }
+@media(max-width:480px) { .tournament-modal ::deep .adm-form-grid { grid-template-columns:minmax(0,1fr); } .tournament-modal ::deep .adm-form-grid .span-2 { grid-column:1/-1; } }
