@@ -166,7 +166,7 @@ public sealed class QualificationScoreRenderingTests
                 .AddSingleton<ITournamentRegistrationLock>(gate)
                 .AddScoped(_ => new ApplicationDbContext(options))
                 .AddScoped<IApplicationDbContext>(s => s.GetRequiredService<ApplicationDbContext>())
-                .AddScoped<IQualificationAdministrator, QualificationAdministrator>()
+                .AddHttpContextAccessor().AddScoped<IQualificationAdministrator, QualificationAdministrator>()
                 .AddScoped<QualificationCompetition>()
                 .BuildServiceProvider();
             await using var scope = services.CreateAsyncScope();

@@ -1,3 +1,4 @@
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.FriendlyMatches.DTOs;
@@ -12,20 +13,30 @@ namespace AlphaMode.Application.FriendlyMatches.Services;
 public sealed class FriendlyMatchService : IFriendlyMatchService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
-    public FriendlyMatchService(IApplicationDbContext context) => _context = context;
+    public FriendlyMatchService(IApplicationDbContext context, IQualificationAdministrator? actor = null) {
+        _context = context;
+        _actor = actor;
+    }
 
-    public Task<PagedResult<FriendlyMatchDto>> GetPageAsync(MatchStatus? status, int page, int pageSize,
+    public async Task<PagedResult<FriendlyMatchDto>> GetPageAsync(MatchStatus? status, int page, int pageSize,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return PagedResult<FriendlyMatchDto>.Create([], 1, 1, 0);
+
         var query = FriendlyQuery();
         if (status.HasValue) query = query.Where(x => x.Status == status.Value);
-        return MatchPaging.ReadAsync(query.OrderByDescending(x => x.ScheduledAt ?? x.CreatedDate)
+        return await MatchPaging.ReadAsync(query.OrderByDescending(x => x.ScheduledAt ?? x.CreatedDate)
             .ThenBy(x => x.Id).Select(Project()), page, pageSize, cancellationToken);
     }
 
     public async Task<Result<IReadOnlyList<FriendlyMatchDto>>> GetForUserAsync(string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId))
+            return Result<IReadOnlyList<FriendlyMatchDto>>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId))
             return Result<IReadOnlyList<FriendlyMatchDto>>.Failure("A signed-in player is required.");
 
@@ -40,6 +51,9 @@ public sealed class FriendlyMatchService : IFriendlyMatchService
 
     public async Task<Result<Guid>> CreateAsync(CreateFriendlyMatchRequest request, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<Guid>.Failure("Access denied.");
+
         var rules = FriendlyMatchRules.Validate(request.GameId, request.PlayerOneId, request.PlayerTwoId, request.Type);
         if (!rules.Succeeded) return Result<Guid>.Failure(rules.Error!);
 
@@ -79,6 +93,9 @@ public sealed class FriendlyMatchService : IFriendlyMatchService
 
     public async Task<Result> CancelAsync(Guid matchId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var match = await _context.Matches.FirstOrDefaultAsync(x => x.Id == matchId && x.TournamentId == null, cancellationToken);
         if (match is null) return Result.Failure("Friendly match was not found.");
         if (match.Status == MatchStatus.Completed) return Result.Failure("A completed friendly cannot be cancelled.");
@@ -90,6 +107,9 @@ public sealed class FriendlyMatchService : IFriendlyMatchService
 
     private async Task<Result> SaveResultAsync(RecordFriendlyResultRequest request, bool correction, CancellationToken cancellationToken)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var match = await _context.Matches
             .Include(x => x.Score)
             .FirstOrDefaultAsync(x => x.Id == request.MatchId && x.TournamentId == null, cancellationToken);

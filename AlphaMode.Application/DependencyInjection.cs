@@ -36,9 +36,12 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.TryAddSingleton(new QualificationOptions(false));
+        services.TryAddSingleton(new ChampionshipResultOptions(false));
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<QualificationRosterService>();
         services.AddScoped<QualificationCompetition>();
+        services.AddScoped<ChampionshipCompetition>();
+        services.AddScoped<ChampionshipQueryService>();
         services.AddScoped<ITournamentService, TournamentService>();
 
         services.AddScoped<ITournamentPlayerRegistrationService, TournamentPlayerRegistrationService>();
@@ -66,17 +69,18 @@ public static class DependencyInjection
 
         services.AddScoped<ITournamentFixtureService, TournamentFixtureService>();
 
-        services.AddScoped<ITournamentMatchService, TournamentMatchService>();
+        services.AddScoped<TournamentMatchService>();
+        services.AddScoped<ITournamentMatchService>(provider => provider.GetRequiredService<TournamentMatchService>());
 
-        services.AddScoped<ITournamentMatchService, TournamentMatchService>();
-
-        services.AddScoped<IMatchResultProcessor, MatchResultProcessor>();
+        services.AddScoped<MatchResultProcessor>();
+        services.AddScoped<IMatchResultProcessor>(provider => provider.GetRequiredService<MatchResultProcessor>());
 
         services.AddScoped<ITournamentStandingService, AlphaModeStandingService>();
 
         services.AddScoped<ITournamentStandingsQueryService, TournamentStandingsQueryService>();
 
-        services.AddScoped<ITournamentLifecycleService, TournamentLifecycleService>();
+        services.AddScoped<TournamentLifecycleService>();
+        services.AddScoped<ITournamentLifecycleService>(provider => provider.GetRequiredService<TournamentLifecycleService>());
 
         services.AddScoped<ITournamentReadinessService, TournamentReadinessService>();
 

@@ -1,5 +1,5 @@
-﻿using AlphaMode.Application.Common.Interfaces;
-using AlphaMode.Application.Tournaments.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Tournaments.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace AlphaMode.BackgroundServices;
@@ -53,7 +53,7 @@ public sealed class TournamentLifecycleBackgroundService : BackgroundService
 
             var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
 
-            var lifecycleService = scope.ServiceProvider.GetRequiredService<ITournamentLifecycleService>();
+            var lifecycleService = scope.ServiceProvider.GetRequiredService<TournamentLifecycleService>();
 
             var now = DateTime.UtcNow;
 

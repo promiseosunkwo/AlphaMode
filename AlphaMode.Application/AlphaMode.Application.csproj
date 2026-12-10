@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -23,4 +23,8 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.27" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="AlphaMode.Web" />
+    <InternalsVisibleTo Include="AlphaMode.Application.Tests" />
+  </ItemGroup>
 </Project>

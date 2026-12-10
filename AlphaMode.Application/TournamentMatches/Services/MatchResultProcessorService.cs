@@ -18,17 +18,20 @@ public class MatchResultProcessor : IMatchResultProcessor
         _standingService = standingService;
     }
 
-    public async Task<Result> ProcessAsync(
-    Match match,
-    int playerOneScore,
-    int playerTwoScore,
-    bool wentToExtraTime = false,
-    int? playerOnePenaltyScore = null,
-    int? playerTwoPenaltyScore = null,
-    CancellationToken cancellationToken = default)
+    public Task<Result> ProcessAsync(Match match, int playerOneScore, int playerTwoScore, bool wentToExtraTime = false,
+        int? playerOnePenaltyScore = null, int? playerTwoPenaltyScore = null, CancellationToken cancellationToken = default) =>
+        ProcessCoreAsync(match, playerOneScore, playerTwoScore, wentToExtraTime, playerOnePenaltyScore,
+            playerTwoPenaltyScore, false, cancellationToken);
+
+    internal Task<Result> ProcessChampionshipAsync(Match match, int one, int two, bool extraTime,
+        int? onePenalty, int? twoPenalty, CancellationToken token) =>
+        ProcessCoreAsync(match, one, two, extraTime, onePenalty, twoPenalty, true, token);
+
+    private async Task<Result> ProcessCoreAsync(Match match, int playerOneScore, int playerTwoScore,
+        bool wentToExtraTime, int? playerOnePenaltyScore, int? playerTwoPenaltyScore, bool championship, CancellationToken cancellationToken)
     {
-        if (match.QualificationStageId.HasValue || await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
-            return Result.Failure("Use qualification result processing for this match.");
+        if (!await CanProcessAsync(match, championship, cancellationToken))
+            return Result.Failure("Use the stage-specific result path for this match.");
 
         if (match.Tournament is null)
             return Result.Failure("Tournament could not be loaded.");
@@ -147,12 +150,27 @@ public class MatchResultProcessor : IMatchResultProcessor
         match.PlayerTwo!.Draws++;
     }
 
-    public async Task<Result> ReverseAsync(
-    Match match,
-    CancellationToken cancellationToken = default)
+    public Task<Result> ReverseAsync(Match match, CancellationToken cancellationToken = default) =>
+        ReverseCoreAsync(match, false, cancellationToken);
+
+    internal Task<Result> ReverseChampionshipAsync(Match match, CancellationToken token) =>
+        ReverseCoreAsync(match, true, token);
+
+    private async Task<bool> CanProcessAsync(Match match, bool championship, CancellationToken token)
     {
-        if (match.QualificationStageId.HasValue || await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
-            return Result.Failure("Use qualification result processing for this match.");
+        if (championship)
+            return match.ChampionshipStageId.HasValue && !match.QualificationStageId.HasValue &&
+                match.Tournament?.Format == TournamentFormat.SingleElimination &&
+                match.Tournament.GameId == match.GameId && _context.HasRatingLock(match.GameId);
+        return !match.QualificationStageId.HasValue && !match.ChampionshipStageId.HasValue &&
+            !await _context.Matches.AnyAsync(m => m.Id == match.Id &&
+                (m.QualificationStageId != null || m.ChampionshipStageId != null), token);
+    }
+
+    private async Task<Result> ReverseCoreAsync(Match match, bool championship, CancellationToken cancellationToken)
+    {
+        if (!await CanProcessAsync(match, championship, cancellationToken))
+            return Result.Failure("Use the stage-specific result path for this match.");
 
         if (match.Status != MatchStatus.Completed)
         {

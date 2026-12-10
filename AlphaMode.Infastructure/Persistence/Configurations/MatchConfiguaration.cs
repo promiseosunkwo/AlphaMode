@@ -10,6 +10,16 @@ public class MatchConfiguration : IEntityTypeConfiguration<Match>
         builder.ToTable("Matches", table => table.HasCheckConstraint("CK_Matches_Qualification",
             "([QualificationRoundId] IS NULL AND [QualificationStageId] IS NULL AND [QualificationSlot] IS NULL AND [QualificationDispute] IS NULL) OR " +
             "([QualificationRoundId] IS NOT NULL AND [QualificationStageId] IS NOT NULL AND [TournamentId] IS NOT NULL AND [QualificationSlot] IS NOT NULL AND [QualificationSlot] > 0 AND [IsRanked] = 0)"));
+        builder.ToTable("Matches", table => table.HasCheckConstraint("CK_Matches_Championship",
+            "([ChampionshipStageId] IS NULL AND [ChampionshipNodeId] IS NULL AND [ChampionshipDispute] IS NULL) OR " +
+            "([ChampionshipStageId] IS NOT NULL AND [ChampionshipNodeId] IS NOT NULL AND [TournamentId] IS NOT NULL " +
+            "AND [QualificationStageId] IS NULL AND [Type] = 1)"));
+        builder.HasOne<ChampionshipBracketNode>().WithMany()
+            .HasForeignKey(x => new { x.TournamentId, x.ChampionshipStageId, x.RoundNumber, x.ChampionshipNodeId })
+            .HasPrincipalKey(x => new { x.TournamentId, x.StageId, x.RoundNumber, x.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.ChampionshipNodeId).IsUnique().HasFilter("[ChampionshipNodeId] IS NOT NULL");
+        builder.Property(x => x.ChampionshipDispute).HasMaxLength(500);
         builder.HasOne(x => x.QualificationRound).WithMany()
             .HasForeignKey(x => new { x.TournamentId, x.QualificationStageId, x.QualificationRoundId })
             .HasPrincipalKey(x => new { x.TournamentId, x.StageId, x.Id })

@@ -1,136 +1,189 @@
+using System.Diagnostics;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.FootballRankings.Interfaces;
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace AlphaMode.Application.FootballRankings.Services;
 
-public sealed class FootballRatingService : IFootballRatingService
+public sealed class FootballRatingService(
+    IApplicationDbContext context, IResultTransaction? transaction = null,
+    ChampionshipResultOptions? championship = null, ILogger<FootballRatingService>? logger = null) : IFootballRatingService
 {
-    private readonly IApplicationDbContext _context;
-
-    public FootballRatingService(IApplicationDbContext context) => _context = context;
-
     public async Task<Result> ApplyMatchAsync(Match match, CancellationToken cancellationToken = default)
     {
         var eligibility = RankedMatchEligibilityPolicy.Validate(match);
-        // Ineligible results are valid match outcomes; they simply have no rating side effect.
         if (!eligibility.Succeeded) return Result.Success(eligibility.Error);
+        var persisted = await context.Matches.AsNoTracking().Where(m => m.Id == match.Id)
+            .Select(m => new { m.QualificationStageId, m.ChampionshipStageId, m.GameId, m.TournamentId }).SingleOrDefaultAsync(cancellationToken);
+        if (persisted?.QualificationStageId is not null) return Result.Success("Qualification matches are unranked.");
+        if (persisted?.ChampionshipStageId is not null || match.ChampionshipStageId.HasValue)
+        {
+            if (championship?.Enabled != true || !context.HasRatingLock(match.GameId) ||
+                persisted?.ChampionshipStageId != match.ChampionshipStageId || persisted?.GameId != match.GameId ||
+                persisted.TournamentId != match.TournamentId)
+                return Result.Failure("Championship ratings require the enabled championship result transaction.");
+        }
+        if (transaction is not null && !context.HasRatingLock(match.GameId))
+            return Result.Failure("The game rating lock is required.");
 
-        var existingRows = await _context.FootballRatingHistories.AsNoTracking()
-            .CountAsync(x => x.MatchId == match.Id, cancellationToken);
-        if (existingRows == 2) return Result.Success("Elo was already processed for this match.");
-        if (existingRows != 0) return Result.Failure("The match has incomplete Elo history and requires a rebuild.");
+        var existing = await HistoryForMatchAsync(match.Id, cancellationToken);
+        if (existing.Count > 0)
+            return await ValidatePairAndSequenceAsync(match, existing, cancellationToken);
 
-        if (await _context.Matches.AnyAsync(m => m.Id == match.Id && m.QualificationStageId != null, cancellationToken))
-            return Result.Success("Qualification matches are unranked.");
+        var sequence = await context.GetNextFootballRatingSequenceAsync(cancellationToken);
+        if (sequence <= 0 || await context.FootballRatingHistories.AnyAsync(
+            h => h.GameId == match.GameId && h.ProcessingSequence == sequence, cancellationToken))
+            return Result.Failure("The allocated Elo sequence conflicts with the stored game history.");
 
-        var sequence = await _context.GetNextFootballRatingSequenceAsync(cancellationToken);
-        await ApplyCoreAsync(match, sequence, cancellationToken);
+        var rankings = await LoadRankingsAsync(match.GameId, new[] { match.PlayerOneId!.Value, match.PlayerTwoId!.Value }, cancellationToken);
+        var at = DateTime.UtcNow;
+        var first = CreateHistory(match, match.PlayerOneId.Value, match.PlayerTwoId.Value, sequence, at);
+        var second = CreateHistory(match, match.PlayerTwoId.Value, match.PlayerOneId.Value, sequence, at);
+        ApplyCore(match, first, second, rankings);
+        context.FootballRatingHistories.AddRange(first, second);
         return Result.Success("Elo ratings updated.");
+    }
+
+    public async Task<Result> VerifyMatchHistoryAsync(Match match, CancellationToken token = default)
+    {
+        var rows = await HistoryForMatchAsync(match.Id, token);
+        if (!RankedMatchEligibilityPolicy.Validate(match).Succeeded)
+            return rows.Count == 0 ? Result.Success() : Result.Failure("An ineligible match has Elo history.");
+        return await ValidatePairAndSequenceAsync(match, rows, token);
     }
 
     public async Task<Result> RebuildGameAsync(Guid gameId, CancellationToken cancellationToken = default)
     {
         if (gameId == Guid.Empty) return Result.Failure("Game is required for an Elo rebuild.");
+        if (transaction is not null && !context.HasRatingLock(gameId))
+            return await transaction.ExecuteGameAsync(gameId, async (scope, ct) =>
+            {
+                var result = await scope.GetRequiredService<IFootballRatingService>().RebuildGameAsync(gameId, ct);
+                if (result.Succeeded) await scope.GetRequiredService<IApplicationDbContext>().SaveChangesAsync(ct);
+                return result;
+            }, cancellationToken);
 
-        // Preserve the original match order because Elo is order-dependent.
-        var processedMatches = await _context.FootballRatingHistories.AsNoTracking()
-            .Where(x => x.GameId == gameId)
-            .GroupBy(x => x.MatchId)
-            .Select(x => new { MatchId = x.Key, Sequence = x.Min(y => y.ProcessingSequence) })
-            .OrderBy(x => x.Sequence)
-            .ToListAsync(cancellationToken);
-
-        // Load and remove through the abstraction instead of using provider-specific bulk SQL.
-        // The surrounding transaction ensures deletes and rebuilt rows commit as one operation.
-        var oldHistory = await _context.FootballRatingHistories
-            .Where(x => x.GameId == gameId)
-            .ToListAsync(cancellationToken);
-        _context.FootballRatingHistories.RemoveRange(oldHistory);
-
-        var rankings = await _context.Rankings.Where(x => x.GameId == gameId).ToListAsync(cancellationToken);
-        foreach (var ranking in rankings)
+        var started = Stopwatch.GetTimestamp();
+        try
         {
-            // Rebuild from the ledger rather than applying compensating changes, which would leave
-            // every later match calculated from an incorrect starting rating.
-            ranking.EloRating = EloCalculator.InitialRating;
-            ranking.MatchesPlayed = 0;
-            ranking.Wins = 0;
-            ranking.Draws = 0;
-            ranking.Losses = 0;
-            ranking.GoalsFor = 0;
-            ranking.GoalsAgainst = 0;
-            ranking.LastRankedMatchAt = null;
-        }
+            var history = await context.FootballRatingHistories.Include(h => h.Match).ThenInclude(m => m.Score)
+                .Where(h => h.GameId == gameId || h.Match.GameId == gameId).ToListAsync(cancellationToken);
+            var ledger = new List<(Match Match, FootballRatingHistory One, FootballRatingHistory Two)>();
+            var sequences = new HashSet<long>();
+            foreach (var group in history.GroupBy(h => h.MatchId))
+            {
+                var rows = group.ToArray();
+                var match = rows[0].Match;
+                if (match is null || match.GameId != gameId || !PairIsValid(match, rows) ||
+                    !sequences.Add(rows[0].ProcessingSequence))
+                    return Result.Failure($"Elo ledger integrity check failed for match {group.Key}.");
 
-        foreach (var item in processedMatches)
+                var one = rows.Single(h => h.PlayerId == match.PlayerOneId);
+                var two = rows.Single(h => h.PlayerId == match.PlayerTwoId);
+                ledger.Add((match, one, two));
+            }
+
+            var rankings = await LoadRankingsAsync(gameId, null, cancellationToken);
+            var ledgerCounts = history.GroupBy(h => h.PlayerId).ToDictionary(group => group.Key, group => group.Count());
+            if (rankings.Values.Any(r => r.MatchesPlayed != ledgerCounts.GetValueOrDefault(r.PlayerId) ||
+                (r.MatchesPlayed == 0 && r.EloRating != EloCalculator.InitialRating)))
+                return Result.Failure("Stored rankings disagree with the game Elo ledger.");
+            foreach (var ranking in rankings.Values)
+            {
+                ranking.EloRating = EloCalculator.InitialRating;
+                ranking.MatchesPlayed = 0;
+                ranking.Wins = 0;
+                ranking.Draws = 0;
+                ranking.Losses = 0;
+                ranking.GoalsFor = 0;
+                ranking.GoalsAgainst = 0;
+                ranking.LastRankedMatchAt = null;
+            }
+
+            foreach (var (match, one, two) in ledger.OrderBy(x => x.One.ProcessingSequence))
+                ApplyCore(match, one, two, rankings);
+            return Result.Success("Game Elo ratings rebuilt successfully.");
+        }
+        finally
         {
-            var match = await _context.Matches
-                .Include(x => x.Score)
-                .Include(x => x.PlayerOne)
-                .Include(x => x.PlayerTwo)
-                .FirstOrDefaultAsync(x => x.Id == item.MatchId, cancellationToken);
-
-            if (match is null) return Result.Failure($"Ranked match {item.MatchId} could not be loaded for replay.");
-            var eligibility = RankedMatchEligibilityPolicy.Validate(match);
-            if (!eligibility.Succeeded) continue;
-            await ApplyCoreAsync(match, item.Sequence, cancellationToken);
+            logger?.LogInformation("Elo replay elapsed {ElapsedMs:F1} ms.", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
-
-        return Result.Success("Game Elo ratings rebuilt successfully.");
     }
 
-    private async Task ApplyCoreAsync(Match match, long sequence, CancellationToken cancellationToken)
+    private Task<List<FootballRatingHistory>> HistoryForMatchAsync(Guid matchId, CancellationToken token) =>
+        context.FootballRatingHistories.AsNoTracking().Where(h => h.MatchId == matchId).ToListAsync(token);
+
+    private async Task<Result> ValidatePairAndSequenceAsync(Match match, IReadOnlyList<FootballRatingHistory> rows, CancellationToken token)
     {
-        var playerOneId = match.PlayerOneId!.Value;
-        var playerTwoId = match.PlayerTwoId!.Value;
+        if (!PairIsValid(match, rows) || await context.FootballRatingHistories.AnyAsync(h =>
+            h.GameId == match.GameId && h.ProcessingSequence == rows[0].ProcessingSequence && h.MatchId != match.Id, token))
+            return Result.Failure("The match has invalid or incomplete Elo history.");
+        return Result.Success("Elo was already processed for this match.");
+    }
+
+    private static bool PairIsValid(Match match, IReadOnlyList<FootballRatingHistory> rows) =>
+        RankedMatchEligibilityPolicy.Validate(match).Succeeded && rows.Count == 2 &&
+        rows[0].PlayerId != rows[1].PlayerId && rows[0].ProcessingSequence > 0 &&
+        rows[0].ProcessingSequence == rows[1].ProcessingSequence &&
+        rows.All(h => h.MatchId == match.Id && h.GameId == match.GameId &&
+            ((h.PlayerId == match.PlayerOneId && h.OpponentPlayerId == match.PlayerTwoId) ||
+             (h.PlayerId == match.PlayerTwoId && h.OpponentPlayerId == match.PlayerOneId)));
+
+    private async Task<Dictionary<Guid, Ranking>> LoadRankingsAsync(Guid gameId, Guid[]? players, CancellationToken token)
+    {
+        var query = context.Rankings.Where(x => x.GameId == gameId);
+        if (players is not null) query = query.Where(x => players.Contains(x.PlayerId));
+        return await query.ToDictionaryAsync(x => x.PlayerId, token);
+    }
+
+    private void ApplyCore(Match match, FootballRatingHistory first, FootballRatingHistory second, Dictionary<Guid, Ranking> rankings)
+    {
+        var one = GetOrCreate(first.PlayerId, match.GameId, rankings);
+        var two = GetOrCreate(second.PlayerId, match.GameId, rankings);
         var score = match.Score!;
-
-        var playerOneRanking = await GetOrCreateRankingAsync(playerOneId, match.GameId, cancellationToken);
-        var playerTwoRanking = await GetOrCreateRankingAsync(playerTwoId, match.GameId, cancellationToken);
-
-        decimal playerOneResult = match.WinnerId == playerOneId ? 1m : match.WinnerId == playerTwoId ? 0m : 0.5m;
-        var calculation = EloCalculator.Calculate(playerOneRanking.EloRating, playerTwoRanking.EloRating, playerOneResult);
-
-        ApplyRankingResult(playerOneRanking, calculation.PlayerOneRatingAfter, playerOneResult, score.PlayerOneScore, score.PlayerTwoScore, match.ScheduledAt);
-        ApplyRankingResult(playerTwoRanking, calculation.PlayerTwoRatingAfter, calculation.PlayerTwoResult, score.PlayerTwoScore, score.PlayerOneScore, match.ScheduledAt);
-
-        var processedAt = DateTime.UtcNow;
-        _context.FootballRatingHistories.AddRange(
-            CreateHistory(match, playerOneId, playerTwoId, calculation.PlayerOneRatingBefore, calculation.PlayerOneChange, calculation.PlayerOneRatingAfter, score.PlayerOneScore, score.PlayerTwoScore, calculation.PlayerOneResult, sequence, processedAt),
-            CreateHistory(match, playerTwoId, playerOneId, calculation.PlayerTwoRatingBefore, calculation.PlayerTwoChange, calculation.PlayerTwoRatingAfter, score.PlayerTwoScore, score.PlayerOneScore, calculation.PlayerTwoResult, sequence, processedAt));
+        var result = match.WinnerId == first.PlayerId ? 1m : match.WinnerId == second.PlayerId ? 0m : 0.5m;
+        var calculation = EloCalculator.Calculate(one.EloRating, two.EloRating, result);
+        ApplyRankingResult(one, first, calculation.PlayerOneRatingBefore, calculation.PlayerOneChange,
+            calculation.PlayerOneRatingAfter, result, score.PlayerOneScore, score.PlayerTwoScore, match.ScheduledAt);
+        ApplyRankingResult(two, second, calculation.PlayerTwoRatingBefore, calculation.PlayerTwoChange,
+            calculation.PlayerTwoRatingAfter, calculation.PlayerTwoResult, score.PlayerTwoScore, score.PlayerOneScore, match.ScheduledAt);
     }
 
-    private async Task<Ranking> GetOrCreateRankingAsync(Guid playerId, Guid gameId, CancellationToken cancellationToken)
+    private Ranking GetOrCreate(Guid playerId, Guid gameId, Dictionary<Guid, Ranking> rankings)
     {
-        var ranking = await _context.Rankings.FirstOrDefaultAsync(x => x.PlayerId == playerId && x.GameId == gameId, cancellationToken);
-        if (ranking is not null) return ranking;
-
+        if (rankings.TryGetValue(playerId, out var ranking)) return ranking;
         ranking = new Ranking { Id = Guid.NewGuid(), PlayerId = playerId, GameId = gameId, EloRating = EloCalculator.InitialRating };
-        _context.Rankings.Add(ranking);
+        rankings.Add(playerId, ranking);
+        context.Rankings.Add(ranking);
         return ranking;
     }
 
-    private static void ApplyRankingResult(Ranking ranking, decimal ratingAfter, decimal result, int goalsFor, int goalsAgainst, DateTime? playedAt)
+    private static void ApplyRankingResult(Ranking ranking, FootballRatingHistory history, decimal before,
+        decimal change, decimal after, decimal result, int goalsFor, int goalsAgainst, DateTime? playedAt)
     {
-        ranking.EloRating = ratingAfter;
+        ranking.EloRating = after;
         ranking.MatchesPlayed++;
         if (result == 1m) ranking.Wins++;
         else if (result == 0.5m) ranking.Draws++;
         else ranking.Losses++;
         ranking.GoalsFor += goalsFor;
         ranking.GoalsAgainst += goalsAgainst;
-        ranking.LastRankedMatchAt = playedAt ?? DateTime.UtcNow;
+        ranking.LastRankedMatchAt = playedAt ?? history.ProcessedAt;
+
+        history.RatingBefore = before;
+        history.RatingChange = change;
+        history.RatingAfter = after;
+        history.GoalsFor = goalsFor;
+        history.GoalsAgainst = goalsAgainst;
+        history.ResultScore = result;
     }
 
-    private static FootballRatingHistory CreateHistory(Match match, Guid playerId, Guid opponentId, decimal before, decimal change, decimal after, int goalsFor, int goalsAgainst, decimal result, long sequence, DateTime processedAt) => new()
-    {
-        Id = Guid.NewGuid(), MatchId = match.Id, PlayerId = playerId, OpponentPlayerId = opponentId,
-        GameId = match.GameId, RatingBefore = before, RatingChange = change, RatingAfter = after,
-        GoalsFor = goalsFor, GoalsAgainst = goalsAgainst, ResultScore = result,
-        ProcessingSequence = sequence, ProcessedAt = processedAt
-    };
+    private static FootballRatingHistory CreateHistory(Match match, Guid playerId, Guid opponentId, long sequence, DateTime processedAt) =>
+        new() { Id = Guid.NewGuid(), MatchId = match.Id, PlayerId = playerId, OpponentPlayerId = opponentId,
+            GameId = match.GameId, ProcessingSequence = sequence, ProcessedAt = processedAt };
 }
-

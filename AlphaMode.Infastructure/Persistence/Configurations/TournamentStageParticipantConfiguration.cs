@@ -8,7 +8,11 @@ public sealed class TournamentStageParticipantConfiguration : IEntityTypeConfigu
 {
     public void Configure(EntityTypeBuilder<TournamentStageParticipant> builder)
     {
-        builder.ToTable("TournamentStageParticipants");
+        builder.ToTable("TournamentStageParticipants", table =>
+            table.HasCheckConstraint("CK_TournamentStageParticipants_ChampionshipSeed",
+                "[ChampionshipSeed] IS NULL OR ([ChampionshipSeed] BETWEEN 1 AND 128 AND [QualifiedFromStageId] IS NOT NULL)"));
+        builder.HasIndex(x => new { x.StageId, x.ChampionshipSeed }).IsUnique()
+            .HasFilter("[ChampionshipSeed] IS NOT NULL");
         builder.HasKey(participant => new { participant.StageId, participant.RegistrationId });
         builder.HasAlternateKey(x => new { x.TournamentId, x.StageId, x.RegistrationId });
         builder.HasIndex(x => new { x.TournamentId, x.StageId });

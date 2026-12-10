@@ -9,7 +9,7 @@
 @inject ILogger<LiveMatchesPage> Logger
 
 <PageTitle>Live matches | AlphaMode</PageTitle><div class="alpha-page"><Navbar /><main class="public-main"><section class="public-hero"><div><span>Live arena</span><h1>Matches happening now</h1><p>Follow current tournament scores and recently completed results.</p></div><a class="public-button secondary" href="/upcoming-matches">Upcoming fixtures</a></section><section class="public-section">
-@if (isLoading) { <ContentSkeleton Variant="card" Rows="3" CssClass="public-live-grid" Label="Loading live matches" /> } else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> } else if (matches.Count == 0) { <EmptyState Title="No live matches" Message="Live and recently completed tournament matches will appear here." /> } else { <div class="public-live-grid">@foreach (var match in matches) { <article class="public-live-card"><header><span class="public-pill @(match.Status == MatchStatus.Live ? "live" : null)">@match.Status</span><small>@match.CompetitionName · R@match.RoundNumber</small></header><div class="public-score"><strong>@match.PlayerOneName</strong><b>@Score(match)</b><strong>@match.PlayerTwoName</strong></div><footer><span>@match.GameName</span><time>@(match.ScheduledAt?.ToLocalTime().ToString("dd MMM · HH:mm") ?? "Time TBC")</time></footer></article> }</div><Pagination CurrentPage="page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize"
+@if (isLoading) { <ContentSkeleton Variant="card" Rows="3" CssClass="public-live-grid" Label="Loading live matches" /> } else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> } else if (matches.Count == 0) { <EmptyState Title="No live matches" Message="Live and recently completed tournament matches will appear here." /> } else { <div class="public-live-grid">@foreach (var match in matches) { <article class="public-live-card"><header><span class="public-pill @(match.Status == MatchStatus.Live ? "live" : null)">@match.StatusLabel</span><small>@match.CompetitionName · R@match.RoundNumber</small></header><div class="public-score"><strong>@match.PlayerOneName</strong><b>@Score(match)</b><strong>@match.PlayerTwoName</strong></div><footer><span>@match.GameName</span><time>@(match.ScheduledAt?.ToLocalTime().ToString("dd MMM · HH:mm") ?? "Time TBC")</time></footer></article> }</div><Pagination CurrentPage="page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize"
         PageSizeChanged="ChangePageSizeAsync" TotalItems="@totalCount" IsBusy="isLoading" AriaLabel="Live match pages" /> }
 </section></main><Footer /></div>
 @code {
@@ -56,6 +56,7 @@
         finally { isLoading = false; }
     }
     private static string Score(UserMatchDto match) =>
+        match.IsChampionship && match.IsAdministrativeOutcome ? match.StatusLabel :
         match.PlayerOneScore.HasValue ? $"{match.PlayerOneScore} – {match.PlayerTwoScore}" : "VS";
 
 }

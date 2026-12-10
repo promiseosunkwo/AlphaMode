@@ -1,0 +1,288 @@
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.TournamentMatches.Requests
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Domain.Enums
+@using Microsoft.AspNetCore.Components.Authorization
+@inject IServiceScopeFactory ScopeFactory
+@inject AuthenticationStateProvider Authentication
+@inject ILogger<ChampionshipPanel> Logger
+
+<section class="portal-panel">
+    <h2>Championship</h2>
+    @if (!string.IsNullOrWhiteSpace(message))
+    {
+        <p role="status">@message</p>
+    }
+    @if (overview is not null)
+    {
+        @if (!overview.HasDraw)
+        {
+            <p>@(overview.FinalistsConfirmed ? $"{overview.Target} finalists confirmed." : "Awaiting confirmed finalists.")</p>
+            @if (overview.DrawBlockedReason is string blocked)
+            {
+                <p>@blocked</p>
+            }
+            @if (overview.FinalistsConfirmed)
+            {
+                <button type="button" class="adm-table-action" disabled="@(busy || overview.DrawBlockedReason is not null)" @onclick="DrawAsync">Generate championship draw</button>
+            }
+        }
+        else
+        {
+            @if (!overview.ResultsEnabled)
+            {
+                <p>Championship score entry and correction are disabled.</p>
+            }
+            @if (overview.ProvisionalChampion is string champion)
+            {
+                @if (overview.Confirmed)
+                {
+                    <p><strong>@champion</strong> is the confirmed champion.</p>
+                }
+                else
+                {
+                    <p><strong>@champion</strong> is the provisional champion. Admin confirmation is required.</p>
+                    @if (overview.ResultsEnabled && overview.ProvisionalRegistrationId is Guid registration && overview.FinalVersion is string version)
+                    {
+                        <button type="button" class="adm-table-action" disabled="@busy"
+                                @onclick="() => ConfirmAsync(registration, version)">Confirm champion and complete tournament</button>
+                    }
+                }
+            }
+            else if (overview.ChampionOnHold)
+            {
+                <p>Champion decision is on hold pending adjudication.</p>
+            }
+            @foreach (var round in overview.Rounds)
+            {
+                <details @key="round.Number" open="@(round.Number == selectedRound || (selectedRound is null && round == overview.Rounds.FirstOrDefault(r => r.PublishedAtUtc is null)) || (selectedRound is null && round == overview.Rounds.LastOrDefault(r => r.PublishedAtUtc is not null)))">
+                    <summary>Round @round.Number · @(round.PublishedAtUtc.HasValue ? "Published" : "Private")</summary>
+                    @if (!round.PublishedAtUtc.HasValue)
+                    {
+                        @if (round.PublicationBlockedReason is string blocked)
+                        {
+                            <p>@blocked</p>
+                        }
+                        <button type="button" class="adm-table-action" disabled="@(busy || round.PublicationBlockedReason is not null)"
+                                @onclick="() => PublishAsync(round.Number)">Publish round @round.Number</button>
+                    }
+                    <ul>
+                        @foreach (var node in round.Nodes)
+                        {
+                            <li>
+                                @if (node.Bye)
+                                {
+                                    <span>@(node.One ?? node.Two) · Bye</span>
+                                }
+                                else
+                                {
+                                    <span>@(node.One ?? "Pending") vs @(node.Two ?? "Pending")</span>
+                                    @if (node.HomeScore.HasValue)
+                                    {
+                                        <span> · @node.HomeScore–@node.AwayScore</span>
+                                    }
+                                    @if (node.Dispute is not null || node.DoubleDefault)
+                                    {
+                                        <strong> · Under review</strong>
+                                    }
+                                    else if (node.Winner is string winner)
+                                    {
+                                        <span> · @winner advances</span>
+                                    }
+                                    else if (node.ScheduledAt is DateTime time)
+                                    {
+                                        <span> · @time.ToString("dd MMM yyyy HH:mm") UTC</span>
+                                    }
+                                    @if (!overview.Confirmed && round.PublishedAtUtc.HasValue && node.MatchId.HasValue)
+                                    {
+                                        <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => SelectMatch(node, round.Number)">Manage</button>
+                                    }
+                                }
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
+
+            <details>
+                <summary>Confirmed finalists</summary>
+                <ul>
+                    @foreach (var entrant in overview.Finalists.OrderBy(x => x.Seed))
+                    {
+                        <li>
+                            @entrant.Seed · @entrant.Name
+                            @if (entrant.Excluded)
+                            {
+                                <span> · Excluded</span>
+                            }
+                            else if (!overview.Confirmed)
+                            {
+                                <button type="button" class="adm-table-action" disabled="@busy"
+                                        @onclick="() => SelectFinalist(entrant)">Record exclusion</button>
+                            }
+                        </li>
+                    }
+                </ul>
+            </details>
+        }
+    }
+
+    @if (selectedMatch is { MatchId: Guid matchId } match)
+    {
+        <h3>@match.One vs @match.Two</h3>
+        @if (match.Dispute is not null)
+        {
+            <p>@match.Dispute</p>
+        }
+        @if (match.Status is MatchStatus.Pending or MatchStatus.Scheduled)
+        {
+            <label>Schedule (UTC) <input type="datetime-local" @bind="scheduledAt" /></label>
+            <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ScheduleAsync(matchId)">Schedule</button>
+            <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => StartAsync(matchId)">Start match</button>
+        }
+        <label>Decision reason <input @bind="reason" maxlength="500" /></label>
+        @if (overview is { ResultsEnabled: true, Confirmed: false } && match.Dispute is null &&
+            (match.Status == MatchStatus.Live || match.Status == MatchStatus.Completed && match.HomeScore.HasValue))
+        {
+            <label>@match.One score <input type="number" min="0" max="999" @bind="homeScore" /></label>
+            <label>@match.Two score <input type="number" min="0" max="999" @bind="awayScore" /></label>
+            <label><input type="checkbox" @bind="extraTime" /> Went to extra time</label>
+            @if (extraTime)
+            {
+                <label>@match.One penalties <input type="number" min="0" max="999" @bind="homePenalties" /></label>
+                <label>@match.Two penalties <input type="number" min="0" max="999" @bind="awayPenalties" /></label>
+            }
+            <button type="button" class="adm-table-action" disabled="@busy"
+                    @onclick="() => ScoreAsync(matchId, match.Version, match.Status == MatchStatus.Completed)">
+                @(match.Status == MatchStatus.Completed ? "Correct result" : "Submit result")
+            </button>
+        }
+        <button type="button" class="adm-table-action" disabled="@busy"
+                @onclick="() => DisputeAsync(matchId, match.Dispute is not null)">@(match.Dispute is null ? "Flag dispute" : "Resolve dispute")</button>
+        @if (match.Status != MatchStatus.Completed && match.Dispute is null)
+        {
+            <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ForfeitAsync(matchId, match.PlayerOneId)">@match.One forfeits</button>
+            <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ForfeitAsync(matchId, match.PlayerTwoId)">@match.Two forfeits</button>
+            <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ForfeitAsync(matchId, null)">Record double default</button>
+        }
+    }
+    @if (selectedFinalist is { } finalist)
+    {
+        <h3>Exclude @finalist.Name</h3>
+        <label>Decision reason <input @bind="reason" maxlength="500" /></label>
+        <button type="button" class="adm-table-action" disabled="@busy" @onclick="() => ExcludeAsync(finalist.RegistrationId)">Confirm exclusion</button>
+    }
+</section>
+
+@code {
+    [Parameter] public Guid TournamentId { get; set; }
+    [Parameter] public int RefreshVersion { get; set; }
+    private ChampionshipOverview? overview;
+    private ChampionshipNodeView? selectedMatch;
+    private ChampionshipFinalistView? selectedFinalist;
+    private int? selectedRound;
+    private DateTime? scheduledAt;
+    private int homeScore, awayScore;
+    private int? homePenalties, awayPenalties;
+    private bool extraTime;
+    private string reason = string.Empty;
+    private string? message;
+    private bool busy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await using var scope = ScopeFactory.CreateAsyncScope();
+        SupplyAuthentication(scope.ServiceProvider);
+        await LoadAsync(scope.ServiceProvider.GetRequiredService<ChampionshipCompetition>());
+    }
+
+    private async Task LoadAsync(ChampionshipCompetition service)
+    {
+        var result = await service.GetAdminAsync(TournamentId);
+        overview = result.Value;
+        if (!result.Succeeded) message = result.Error;
+    }
+
+    private void SupplyAuthentication(IServiceProvider services)
+    {
+        if (services.GetRequiredService<AuthenticationStateProvider>() is IHostEnvironmentAuthenticationStateProvider host)
+            host.SetAuthenticationState(Authentication.GetAuthenticationStateAsync());
+    }
+
+    private void SelectMatch(ChampionshipNodeView match, int round)
+    {
+        selectedFinalist = null;
+        selectedRound = round;
+        selectedMatch = match;
+        scheduledAt = match.ScheduledAt;
+        homeScore = match.HomeScore ?? 0;
+        awayScore = match.AwayScore ?? 0;
+        extraTime = match.ExtraTime;
+        homePenalties = match.HomePenalties;
+        awayPenalties = match.AwayPenalties;
+        reason = string.Empty;
+    }
+
+    private void SelectFinalist(ChampionshipFinalistView finalist)
+    {
+        selectedMatch = null;
+        selectedFinalist = finalist;
+        reason = string.Empty;
+    }
+
+    private Task DrawAsync() => RunAsync(s => s.DrawAsync(TournamentId));
+    private Task PublishAsync(int number)
+    {
+        selectedRound = number;
+        return RunAsync(s => s.PublishAsync(TournamentId, number));
+    }
+    private Task StartAsync(Guid id) => RunAsync(s => s.StartAsync(TournamentId, id));
+    private Task ConfirmAsync(Guid registration, string version) =>
+        RunAsync(s => s.ConfirmChampionAsync(TournamentId, registration, version));
+    private Task ScoreAsync(Guid id, string version, bool correction)
+    {
+        var request = new ChampionshipScoreRequest(id, version, homeScore, awayScore, extraTime,
+            extraTime ? homePenalties : null, extraTime ? awayPenalties : null, correction ? reason : null);
+        return RunAsync(s => correction ? s.CorrectResultAsync(TournamentId, request) : s.SubmitResultAsync(TournamentId, request));
+    }
+    private Task ScheduleAsync(Guid id) => RunAsync(s => s.ScheduleAsync(TournamentId, new ScheduleMatchRequest
+    {
+        MatchId = id, ScheduledAt = scheduledAt.HasValue ? DateTime.SpecifyKind(scheduledAt.Value, DateTimeKind.Utc) : null
+    }));
+    private Task DisputeAsync(Guid id, bool resolve) => RunAsync(s => s.SetDisputeAsync(TournamentId, id, reason, resolve));
+    private Task ExcludeAsync(Guid registrationId) => RunAsync(s => s.ExcludeAsync(TournamentId, registrationId, reason));
+    private Task ForfeitAsync(Guid id, Guid? forfeitingPlayer) => RunAsync(s => s.ForfeitAsync(TournamentId, new ForfeitMatchRequest
+    {
+        MatchId = id, ForfeitingPlayerId = forfeitingPlayer, Notes = reason, Reason = MatchForfeitReason.Other,
+        ResultType = forfeitingPlayer.HasValue ? MatchResultType.Walkover : MatchResultType.DoubleForfeit
+    }));
+
+    private async Task RunAsync(Func<ChampionshipCompetition, Task<Result>> command)
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            SupplyAuthentication(scope.ServiceProvider);
+            var service = scope.ServiceProvider.GetRequiredService<ChampionshipCompetition>();
+            var result = await command(service);
+            message = result.Succeeded ? result.Message ?? "Championship updated." : result.Error;
+            if (result.Succeeded)
+            {
+                selectedMatch = null;
+                selectedFinalist = null;
+            }
+            await LoadAsync(service);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Championship command failed for tournament {TournamentId}", TournamentId);
+            message = "The championship could not be updated.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

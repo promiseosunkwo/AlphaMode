@@ -18,6 +18,9 @@ public interface IApplicationDbContext
     DbSet<QualificationRound> QualificationRounds { get; }
     DbSet<QualificationAssignment> QualificationAssignments { get; }
     DbSet<QualificationExclusion> QualificationExclusions { get; }
+    DbSet<ChampionshipRound> ChampionshipRounds { get; }
+    DbSet<ChampionshipBracketNode> ChampionshipBracketNodes { get; }
+    DbSet<ChampionshipExclusion> ChampionshipExclusions { get; }
     DbSet<Match> Matches { get; }
 
     DbSet<MatchScore> MatchScores { get; }
@@ -41,6 +44,10 @@ public interface IApplicationDbContext
     // Elo history needs one database-generated order value per match so concurrent result
     // submissions cannot receive the same replay position.
     Task<long> GetNextFootballRatingSequenceAsync(CancellationToken cancellationToken = default);
+
+    bool HasRatingLock(Guid gameId) => false;
+    void AdvanceChampionshipVersion(ChampionshipBracketNode node) =>
+        throw new NotSupportedException("Championship version updates require a relational persistence context.");
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

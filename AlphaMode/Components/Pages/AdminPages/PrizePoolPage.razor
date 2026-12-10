@@ -1,4 +1,5 @@
-﻿@page "/admin/prize-pools"
+@page "/admin/prize-pools"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 @rendermode InteractiveServer
 @inject IServiceScopeFactory ReadScopeFactory
 

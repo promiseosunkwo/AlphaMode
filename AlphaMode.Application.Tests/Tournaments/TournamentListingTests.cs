@@ -16,7 +16,7 @@ public sealed class TournamentListingTests
     {
         await using var db = await SeedAsync();
         using var gate = new TournamentQualificationTests.TestRegistrationLock();
-        var service = new TournamentService(db, new QualificationOptions(true), gate);
+        var service = new TournamentService(db, new QualificationOptions(true), gate, TestActor.Admin);
         var pages = new List<Guid>();
 
         for (int page = 1; page <= (publicOnly ? 3 : 4); page++)
@@ -39,8 +39,8 @@ public sealed class TournamentListingTests
     {
         await using var db = await SeedAsync();
         using var gate = new TournamentQualificationTests.TestRegistrationLock();
-        var enabled = new TournamentService(db, new QualificationOptions(true), gate);
-        var disabled = new TournamentService(db, new QualificationOptions(false), gate);
+        var enabled = new TournamentService(db, new QualificationOptions(true), gate, TestActor.Admin);
+        var disabled = new TournamentService(db, new QualificationOptions(false), gate, TestActor.Admin);
 
         var open = (await enabled.GetPageAsync(1, 1, true, TournamentStatus.RegistrationOpen, "eA fC")).Value!;
         Assert.Equal(2, open.TotalCount);

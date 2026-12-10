@@ -6,14 +6,15 @@
     @foreach (var group in Matches.GroupBy(Round))
     {
         <section class="path-round" @key="group.Key">
-            <h3>@(Format == TournamentFormat.League ? $"Matchweek {group.Key}" : $"Round {group.Key}")</h3>
+            <h3>@(group.Key.Championship ? $"Championship round {group.Key.Round}" :
+                Format == TournamentFormat.League ? $"Matchweek {group.Key.Round}" : $"Round {group.Key.Round}")</h3>
             @foreach (var match in group)
             {
                 var bye = IsRecordedBye(match);
                 <article class="path-match" @key="match.Id">
                     <div class="path-meta">
                         <span>@match.GameName</span>
-                        <span class="portal-status @(match.Status == MatchStatus.Live ? "live" : "open")">@match.Status</span>
+                        <span class="portal-status @(match.Status == MatchStatus.Live ? "live" : "open")">@match.StatusLabel</span>
                     </div>
                     <div class="path-matchup">
                         <strong class="@WinnerClass(match.PlayerOneId, match.WinnerId)">@Slot(match.PlayerOneId, match.PlayerOneName, bye)</strong>
@@ -39,8 +40,8 @@
     [Parameter, EditorRequired] public IReadOnlyList<UserMatchDto> Matches { get; set; } = [];
     [Parameter] public TournamentFormat Format { get; set; }
 
-    private int Round(UserMatchDto match) => Format == TournamentFormat.League
-        ? match.MatchWeek ?? match.RoundNumber : match.RoundNumber;
+    private (bool Championship, int Round) Round(UserMatchDto match) => (match.IsChampionship,
+        Format == TournamentFormat.League ? match.MatchWeek ?? match.RoundNumber : match.RoundNumber);
 
     private static bool IsRecordedBye(UserMatchDto match) => match.Status == MatchStatus.Completed &&
         match.WinnerId.HasValue && (match.PlayerOneId.HasValue != match.PlayerTwoId.HasValue) &&
@@ -58,6 +59,7 @@
 
     private static string? ResultLabel(UserMatchDto match, bool bye)
     {
+        if (match.IsChampionship && match.UnderReview) return null;
         if (match.ResultType == MatchResultType.DoubleForfeit) return "Double forfeit";
         var winner = match.WinnerId switch
         {

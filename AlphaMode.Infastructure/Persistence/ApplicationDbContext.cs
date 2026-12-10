@@ -13,6 +13,11 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     {
     }
 
+    internal bool OwnsCoordinatedResultTransaction { get; set; }
+    internal Guid? LockedRatingGame { get; set; }
+    public bool HasRatingLock(Guid gameId) => LockedRatingGame == gameId && Database.CurrentTransaction is not null;
+    public void AdvanceChampionshipVersion(ChampionshipBracketNode node) => Entry(node).Property(x => x.Position).IsModified = true;
+
     #region DbSets
 
     public DbSet<Player> Players => Set<Player>();
@@ -28,6 +33,9 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<QualificationRound> QualificationRounds => Set<QualificationRound>();
     public DbSet<QualificationAssignment> QualificationAssignments => Set<QualificationAssignment>();
     public DbSet<QualificationExclusion> QualificationExclusions => Set<QualificationExclusion>();
+    public DbSet<ChampionshipRound> ChampionshipRounds => Set<ChampionshipRound>();
+    public DbSet<ChampionshipBracketNode> ChampionshipBracketNodes => Set<ChampionshipBracketNode>();
+    public DbSet<ChampionshipExclusion> ChampionshipExclusions => Set<ChampionshipExclusion>();
     public DbSet<Match> Matches => Set<Match>();
 
     public DbSet<MatchScore> MatchScores => Set<MatchScore>();

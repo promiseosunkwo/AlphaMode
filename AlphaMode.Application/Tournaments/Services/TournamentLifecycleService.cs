@@ -11,6 +11,7 @@ namespace AlphaMode.Application.Tournaments.Services;
 public sealed class TournamentLifecycleService : ITournamentLifecycleService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
     private readonly ITournamentReadinessService _readinessService;
 
@@ -19,9 +20,10 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
     private readonly ITournamentRegistrationLock _registrationLock;
 
     public TournamentLifecycleService(IApplicationDbContext context, ITournamentReadinessService readinessService,
-        QualificationOptions qualification, ITournamentRegistrationLock registrationLock)
+        QualificationOptions qualification, ITournamentRegistrationLock registrationLock, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
         _readinessService = readinessService;
         _qualification = qualification;
         _registrationLock = registrationLock;
@@ -29,6 +31,9 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> PublishAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var qualifying = await IsQualifyingAsync(tournamentId, cancellationToken);
         return qualifying
             ? await _registrationLock.ExecuteAsync(tournamentId, token => PublishInternalAsync(tournamentId, token), cancellationToken)
@@ -86,6 +91,9 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> StartAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         if (await IsQualifyingAsync(tournamentId, cancellationToken))
             return Result.Failure("Qualifying tournaments cannot use the direct-entry start workflow.");
         var syncResult = await SynchroniseStatusAsync(tournamentId, cancellationToken);
@@ -204,6 +212,9 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> CompleteAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         if (await IsQualifyingAsync(tournamentId, cancellationToken))
             return Result.Failure("Qualifying tournaments cannot use the direct-entry completion workflow.");
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
@@ -237,6 +248,9 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     public async Task<Result> CancelAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var qualifying = await IsQualifyingAsync(tournamentId, cancellationToken);
         return qualifying
             ? await _registrationLock.ExecuteAsync(tournamentId, token => CancelInternalAsync(tournamentId, token), cancellationToken)
@@ -264,6 +278,12 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
             return Result.Failure("A live tournament cannot be cancelled through the standard cancellation process.");
         }
 
+        if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers &&
+            await _context.QualificationRounds.AnyAsync(r => r.TournamentId == tournamentId && r.PublishedAtUtc != null, cancellationToken))
+        {
+            return Result.Failure("A tournament with published qualification rounds requires administrative adjudication to cancel.");
+        }
+
         tournament.Status = TournamentStatus.Cancelled;
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -274,7 +294,7 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
 
 
-    public async Task<Result<TournamentStatus>> SynchroniseStatusAsync(Guid tournamentId, CancellationToken cancellationToken = default)
+    internal async Task<Result<TournamentStatus>> SynchroniseStatusAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
         return await IsQualifyingAsync(tournamentId, cancellationToken)
             ? await _registrationLock.ExecuteAsync<TournamentStatus>(tournamentId, token => SynchroniseInternalAsync(tournamentId, token), cancellationToken)

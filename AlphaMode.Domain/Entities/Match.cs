@@ -25,6 +25,10 @@ public class Match : AuditableEntity
     public int? QualificationSlot { get; set; }
     public string? QualificationDispute { get; set; }
 
+    public Guid? ChampionshipStageId { get; set; }
+    public Guid? ChampionshipNodeId { get; set; }
+    public string? ChampionshipDispute { get; set; }
+
     public Guid? PlayerOneId { get; set; }
 
     public Player? PlayerOne { get; set; }

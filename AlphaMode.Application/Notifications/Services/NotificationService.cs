@@ -1,3 +1,4 @@
+using AlphaMode.Application.Tournaments.Services;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Notifications.DTOs;
@@ -11,10 +12,17 @@ namespace AlphaMode.Application.Notifications.Services;
 public sealed class NotificationService : INotificationService
 {
     private readonly IApplicationDbContext _context;
-    public NotificationService(IApplicationDbContext context) => _context = context;
+    private readonly IQualificationAdministrator? _actor;
+    public NotificationService(IApplicationDbContext context, IQualificationAdministrator? actor = null) {
+        _context = context;
+        _actor = actor;
+    }
 
     public async Task<Result<IReadOnlyList<NotificationDto>>> GetForUserAsync(string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId))
+            return Result<IReadOnlyList<NotificationDto>>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId)) return Result<IReadOnlyList<NotificationDto>>.Failure("A user is required.");
         var items = await _context.Notifications.AsNoTracking().Where(x => x.UserId == userId).OrderByDescending(x => x.CreatedDate).Take(100)
             .Select(x => new NotificationDto { Id = x.Id, Title = x.Title, Message = x.Message, IsRead = x.IsRead, CreatedAt = x.CreatedDate })
@@ -24,6 +32,9 @@ public sealed class NotificationService : INotificationService
 
     public async Task<Result> MarkReadAsync(Guid notificationId, string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId))
+            return Result.Failure("Access denied.");
+
         // UserId is part of the predicate so one player can never mutate another player's inbox.
         var item = await _context.Notifications.FirstOrDefaultAsync(x => x.Id == notificationId && x.UserId == userId, cancellationToken);
         if (item is null) return Result.Failure("Notification was not found.");
@@ -33,6 +44,9 @@ public sealed class NotificationService : INotificationService
 
     public async Task<Result> MarkAllReadAsync(string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId))
+            return Result.Failure("Access denied.");
+
         var items = await _context.Notifications.Where(x => x.UserId == userId && !x.IsRead).ToListAsync(cancellationToken);
         var now = DateTime.UtcNow;
         foreach (var item in items) { item.IsRead = true; item.ReadAt = now; }
@@ -42,6 +56,9 @@ public sealed class NotificationService : INotificationService
 
     public async Task<Result<int>> SendAsync(SendNotificationRequest request, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<int>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Message)) return Result<int>.Failure("Title and message are required.");
         IQueryable<AlphaMode.Domain.Entities.Player> recipients = _context.Players.AsNoTracking();
         recipients = request.Audience switch
@@ -61,6 +78,9 @@ public sealed class NotificationService : INotificationService
 
     public async Task<Result<IReadOnlyList<NotificationBroadcastDto>>> GetRecentBroadcastsAsync(CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<NotificationBroadcastDto>>.Failure("Access denied.");
+
         var items = await _context.Notifications.AsNoTracking().OrderByDescending(x => x.CreatedDate).Take(500).ToListAsync(cancellationToken);
         // Existing storage is recipient-based, so identical rows created together are collapsed into one admin log entry.
         var broadcasts = items.GroupBy(x => new { x.Title, x.Message, Minute = new DateTime(x.CreatedDate.Year, x.CreatedDate.Month, x.CreatedDate.Day, x.CreatedDate.Hour, x.CreatedDate.Minute, 0, DateTimeKind.Utc) })

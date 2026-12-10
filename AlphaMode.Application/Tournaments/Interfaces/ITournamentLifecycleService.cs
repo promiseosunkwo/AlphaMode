@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Models;
+using AlphaMode.Application.Common.Models;
 
 namespace AlphaMode.Application.Tournaments.Interfaces;
 
@@ -12,5 +12,4 @@ public interface ITournamentLifecycleService
 
     Task<Result> CancelAsync(Guid tournamentId, CancellationToken cancellationToken = default);
 
-    Task<Result<TournamentStatus>> SynchroniseStatusAsync(Guid tournamentId, CancellationToken cancellationToken = default);
 }

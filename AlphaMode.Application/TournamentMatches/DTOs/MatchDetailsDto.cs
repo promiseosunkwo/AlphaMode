@@ -8,6 +8,8 @@ public class MatchDetailsDto
 
     public Guid TournamentId { get; set; }
     public bool IsQualification { get; set; }
+    public bool IsChampionship { get; set; }
+    public bool UnderReview { get; set; }
 
     public string TournamentName { get; set; } = string.Empty;
 

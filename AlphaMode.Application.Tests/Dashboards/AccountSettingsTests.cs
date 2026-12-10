@@ -156,6 +156,8 @@ public sealed class AccountSettingsTests
         var databaseName = Guid.NewGuid().ToString();
         builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseInMemoryDatabase(databaseName));
         builder.Services.AddScoped<IApplicationDbContext>(services => services.GetRequiredService<ApplicationDbContext>());
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<AlphaMode.Application.Tournaments.Services.IQualificationAdministrator, AlphaMode.Services.QualificationAdministrator>();
         builder.Services.AddScoped<IPlayerService, PlayerService>();
         builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
         {

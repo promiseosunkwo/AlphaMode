@@ -20,6 +20,9 @@ internal sealed class TestApplicationDbContext : DbContext, IApplicationDbContex
     public DbSet<QualificationRound> QualificationRounds => Set<QualificationRound>();
     public DbSet<QualificationAssignment> QualificationAssignments => Set<QualificationAssignment>();
     public DbSet<QualificationExclusion> QualificationExclusions => Set<QualificationExclusion>();
+    public DbSet<ChampionshipRound> ChampionshipRounds => Set<ChampionshipRound>();
+    public DbSet<ChampionshipBracketNode> ChampionshipBracketNodes => Set<ChampionshipBracketNode>();
+    public DbSet<ChampionshipExclusion> ChampionshipExclusions => Set<ChampionshipExclusion>();
     public DbSet<Match> Matches => Set<Match>();
     public DbSet<MatchScore> MatchScores => Set<MatchScore>();
     public DbSet<Ranking> Rankings => Set<Ranking>();
@@ -33,6 +36,9 @@ internal sealed class TestApplicationDbContext : DbContext, IApplicationDbContex
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new TournamentStageConfiguration());
+        modelBuilder.ApplyConfiguration(new ChampionshipRoundConfiguration());
+        modelBuilder.ApplyConfiguration(new ChampionshipBracketNodeConfiguration());
+        modelBuilder.ApplyConfiguration(new ChampionshipExclusionConfiguration());
         modelBuilder.ApplyConfiguration(new TournamentStageParticipantConfiguration());
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(QualificationRoundConfiguration).Assembly,
             type => type == typeof(QualificationRoundConfiguration));

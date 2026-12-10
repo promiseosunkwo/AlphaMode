@@ -16,5 +16,9 @@ public sealed class TournamentStage : AuditableEntity
     public DateTime? RosterLockedAtUtc { get; set; }
     public DateTime? QualificationFinalizedAtUtc { get; set; }
     public int? QualificationShortfall { get; set; }
+    public DateTime? ChampionshipDrawPreparedAtUtc { get; set; }
+    public int? ChampionshipDrawVersion { get; set; }
+    public DateTime? ChampionConfirmedAtUtc { get; set; }
+    public Guid? ChampionRegistrationId { get; set; }
     public ICollection<TournamentStageParticipant> Participants { get; set; } = new List<TournamentStageParticipant>();
 }

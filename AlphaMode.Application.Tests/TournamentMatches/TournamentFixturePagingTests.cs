@@ -26,7 +26,7 @@ public sealed class TournamentFixturePagingTests
         }).ToArray();
         db.AddRange(matches);
         await db.SaveChangesAsync();
-        var service = new TournamentFixtureService(db, new TournamentStandingsQueryService(db));
+        var service = new TournamentFixtureService(db, new TournamentStandingsQueryService(db), actor: TestActor.Admin);
 
         var first = (await service.GetPageAsync(league.Id, 1, 20, publicOnly: true)).Value!;
         var last = (await service.GetPageAsync(league.Id, 99, 20, publicOnly: true)).Value!;

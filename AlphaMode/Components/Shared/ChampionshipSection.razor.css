@@ -1,0 +1,38 @@
+.championship-section {
+    min-width: 0;
+    max-width: 100%;
+    margin-block: 1.25rem;
+}
+
+.championship-heading,
+.championship-state {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+}
+
+.championship-heading {
+    justify-content: space-between;
+}
+
+.championship-heading h2 {
+    font-size: 1.15rem;
+    margin-block: .35rem;
+}
+
+.championship-heading .portal-button {
+    color: var(--portal-text, #f3f4f7);
+    background: var(--portal-panel, #101218);
+    border: 1px solid rgba(255, 255, 255, .2);
+}
+
+.championship-heading .portal-button:focus-visible {
+    outline: 2px solid var(--portal-accent, #ff6727);
+    outline-offset: 2px;
+}
+
+.championship-state, .championship-progress {
+    font-size: .875rem;
+    margin-block: .5rem;
+}

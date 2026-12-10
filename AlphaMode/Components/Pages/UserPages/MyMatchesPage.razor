@@ -34,9 +34,10 @@ else
         @foreach (var match in matches)
         {
             <article class="portal-match-card">
-                <header><span class="portal-status open">@match.CompetitionName</span><small>@(match.IsRanked ? "Ranked · affects Elo" : "Unranked · no Elo impact")</small></header>
+                <header><span class="portal-status open">@match.CompetitionName</span><small>@(match.IsChampionship && match.IsAdministrativeOutcome
+                    ? "Administrative result" : match.IsRanked ? "Ranked · affects Elo" : "Unranked · no Elo impact")</small></header>
                 <div class="match-opponents"><strong>@match.PlayerOneName</strong><span>@FormatScore(match)</span><strong>@match.PlayerTwoName</strong></div>
-                <footer><span>@match.GameName</span><span>@(match.ScheduledAt?.ToLocalTime().ToString("dd MMM yyyy · HH:mm") ?? "Time to be confirmed")</span><b>@match.Status</b></footer>
+                <footer><span>@match.GameName</span><span>@(match.ScheduledAt?.ToLocalTime().ToString("dd MMM yyyy · HH:mm") ?? "Time to be confirmed")</span><b>@match.StatusLabel</b></footer>
             </article>
         }
     </section>

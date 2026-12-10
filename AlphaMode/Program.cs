@@ -21,6 +21,8 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler, AlphaMode.Services.CircuitActor>();
 
 // Keeps tournament registration UI state scoped to the signed-in user session.
 builder.Services.AddScoped<UserTournamentRegistrationState>();
@@ -39,6 +41,7 @@ builder.Services.AddHostedService<TournamentLifecycleBackgroundService>();
 
 // Dependency Injection for Application
 builder.Services.AddSingleton(new QualificationOptions(builder.Configuration.GetValue<bool>(QualificationOptions.ConfigurationKey)));
+builder.Services.AddSingleton(new ChampionshipResultOptions(builder.Configuration.GetValue<bool>(ChampionshipResultOptions.ConfigurationKey)));
 builder.Services.AddApplication();
 builder.Services.AddScoped<AlphaMode.Application.Tournaments.Services.IQualificationAdministrator, AlphaMode.Services.QualificationAdministrator>();
 builder.Services.AddInfrastructure(builder.Configuration);

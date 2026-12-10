@@ -20,21 +20,32 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
     private readonly QualificationRosterService _rosters;
     private readonly QualificationOptions _qualification;
     private readonly TimeProvider _clock;
+    private readonly IQualificationAdministrator? _actor;
 
     public TournamentPlayerRegistrationService(IApplicationDbContext context, ITournamentRegistrationLock registrationLock,
-        QualificationRosterService rosters, QualificationOptions qualification, TimeProvider clock)
+        QualificationRosterService rosters, QualificationOptions qualification, TimeProvider clock, IQualificationAdministrator? actor = null)
     {
         _context = context;
         _registrationLock = registrationLock;
         _rosters = rosters;
         _qualification = qualification;
         _clock = clock;
+        _actor = actor;
     }
 
 
 
     public async Task<Result<TournamentPlayerRegistrationDTO>> RegisterAsync(RegisterPlayerForTournamentRequest request, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+        {
+            var userId = _actor is null ? null : await _actor.GetUserIdAsync();
+            if (string.IsNullOrWhiteSpace(userId) ||
+                !await _context.Players.AnyAsync(p => p.Id == request.PlayerId && p.UserId == userId, cancellationToken))
+                return Result<TournamentPlayerRegistrationDTO>.Failure("Access denied.");
+        }
+
+
         if (request.TournamentId == Guid.Empty)
         {
             return Result<TournamentPlayerRegistrationDTO>.Failure(
@@ -71,7 +82,10 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         if (qualifying && !_qualification.Enabled)
             return Result<TournamentPlayerRegistrationDTO>.Failure("Tournament qualification is unavailable.");
 
-        if (tournament.Status != TournamentStatus.RegistrationOpen)
+        if (qualifying && (tournament.RegistrationOpenDate is null || tournament.RegistrationDeadline is null))
+            return Result<TournamentPlayerRegistrationDTO>.Failure("The qualifying registration window is not configured.");
+
+        if (tournament.Status != TournamentStatus.RegistrationOpen && !(qualifying && tournament.Status == TournamentStatus.Upcoming))
         {
             return Result<TournamentPlayerRegistrationDTO>.Failure(
                 "Registration is not currently open for this tournament.");
@@ -214,6 +228,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         Guid registrationId,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result<TournamentPlayerRegistrationDTO>.Failure("Access denied.");
+
         var registration = await _context.TournamentRegistrations
             .AsNoTracking()
             .Where(r => r.Id == registrationId)
@@ -247,6 +263,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
             Guid tournamentId,
             CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result<IReadOnlyList<TournamentPlayerRegistrationDTO>>.Failure("Access denied.");
+
         var tournamentExists = await _context.Tournaments.AnyAsync(t => t.Id == tournamentId, cancellationToken);
 
         if (!tournamentExists)
@@ -280,7 +298,10 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
             .Success(registrations);
     }
 
-    public async Task<Result> CheckInAsync(Guid registrationId, CancellationToken cancellationToken = default)
+    public async Task<Result> CheckInAsync(Guid registrationId, CancellationToken cancellationToken = default) =>
+        await _actor.IsAdministratorAsync() ? await CheckInCoreAsync(registrationId, cancellationToken) : Result.Failure("Access denied.");
+
+    private async Task<Result> CheckInCoreAsync(Guid registrationId, CancellationToken cancellationToken = default)
     {
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.CheckIn, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
@@ -391,7 +412,10 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
 
 
-    public async Task<Result> WithdrawAsync(Guid registrationId, CancellationToken cancellationToken = default)
+    public async Task<Result> WithdrawAsync(Guid registrationId, CancellationToken cancellationToken = default) =>
+        await _actor.IsAdministratorAsync() ? await WithdrawCoreAsync(registrationId, cancellationToken) : Result.Failure("Access denied.");
+
+    private async Task<Result> WithdrawCoreAsync(Guid registrationId, CancellationToken cancellationToken = default)
     {
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.Withdraw, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
@@ -450,6 +474,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     public async Task<Result> PlayerWithdrawAsync(Guid registrationId, string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         if (registrationId == Guid.Empty ||
             string.IsNullOrWhiteSpace(userId))
         {
@@ -469,13 +495,15 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 "The tournament registration could not be found.");
         }
 
-        return await WithdrawAsync(registrationId, cancellationToken);
+        return await WithdrawCoreAsync(registrationId, cancellationToken);
     }
 
 
 
     public async Task<Result> DisqualifyAsync(Guid registrationId, string reason, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.Disqualify, null, reason, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -645,6 +673,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     public async Task<Result<TournamentRegistrationAvailabilityDto>>GetAvailabilityByRegistrationAsync(Guid registrationId, string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<TournamentRegistrationAvailabilityDto>.Failure("Access denied.");
+
         if (registrationId == Guid.Empty || string.IsNullOrWhiteSpace(userId))
         {
             return Result<TournamentRegistrationAvailabilityDto>.Failure(
@@ -679,6 +709,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
     public async Task<Result> PlayerCheckInAsync(Guid registrationId, string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         if (registrationId == Guid.Empty ||
             string.IsNullOrWhiteSpace(userId))
         {
@@ -698,7 +730,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 "The tournament registration could not be found.");
         }
 
-        return await CheckInAsync(registrationId, cancellationToken);
+        return await CheckInCoreAsync(registrationId, cancellationToken);
     }
 
 
@@ -852,10 +884,13 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 return;
 
 
-            case TournamentStatus.Upcoming:
+            case TournamentStatus.Upcoming when tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers &&
+                tournament.RegistrationOpenDate is DateTime opens && now >= opens &&
+                tournament.RegistrationDeadline is DateTime closes && now < closes:
+                break;
 
-                availability.Message =
-                    GetUpcomingRegistrationMessage(tournament, now);
+            case TournamentStatus.Upcoming:
+                availability.Message = GetUpcomingRegistrationMessage(tournament, now);
 
                 return;
 

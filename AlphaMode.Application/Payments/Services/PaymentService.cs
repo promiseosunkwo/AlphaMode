@@ -1,4 +1,5 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Tournaments.Services;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Payments.DTOs;
 using AlphaMode.Application.Payments.Interfaces;
@@ -15,10 +16,12 @@ public class PaymentService : IPaymentService
     private const int MaximumPageSize = 100;
 
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
-    public PaymentService(IApplicationDbContext context)
+    public PaymentService(IApplicationDbContext context, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
     }
 
     // =====================================================
@@ -34,6 +37,9 @@ public class PaymentService : IPaymentService
         PaymentMethod? method = null,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PagedResult<PaymentDto>>.Failure("Access denied.");
+
         page = Math.Max(page, 1);
 
         pageSize = pageSize <= 0
@@ -170,6 +176,9 @@ public class PaymentService : IPaymentService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PaymentDetailsDto>.Failure("Access denied.");
+
         var payment = await _context.Payments
             .AsNoTracking()
             .Where(x => x.Id == id)
@@ -259,6 +268,9 @@ public class PaymentService : IPaymentService
     public async Task<Result<PaymentSummaryDto>> GetSummaryAsync(
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PaymentSummaryDto>.Failure("Access denied.");
+
         var completedRevenue =
             await _context.Payments
                 .AsNoTracking()
@@ -331,6 +343,9 @@ public class PaymentService : IPaymentService
         CreatePaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<Guid>.Failure("Access denied.");
+
         if (request.PlayerId == Guid.Empty)
         {
             return Result<Guid>
@@ -486,6 +501,9 @@ public class PaymentService : IPaymentService
         CompletePaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var payment = await _context.Payments
             .Include(x => x.Player)
             .Include(x => x.TournamentRegistration)
@@ -565,6 +583,9 @@ public class PaymentService : IPaymentService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var payment =
             await _context.Payments
                 .FirstOrDefaultAsync(
@@ -601,6 +622,9 @@ public class PaymentService : IPaymentService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var payment =
             await _context.Payments
                 .FirstOrDefaultAsync(
@@ -635,6 +659,9 @@ public class PaymentService : IPaymentService
         string userId,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId))
+            return Result<PaymentCheckoutDto>.Failure("Access denied.");
+
         if (registrationId == Guid.Empty)
         {
             return Result<PaymentCheckoutDto>
@@ -809,6 +836,9 @@ public class PaymentService : IPaymentService
 
         public async Task<Result<PlayerPaymentDto>>GetPlayerPaymentAsync(Guid paymentId, string userId, CancellationToken cancellationToken = default)
         {
+        if (!await _actor.IsUserAsync(userId))
+            return Result<PlayerPaymentDto>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId))
         {
             return Result<PlayerPaymentDto>
@@ -887,6 +917,9 @@ public class PaymentService : IPaymentService
 
     public async Task<Result<IReadOnlyList<PlayerPaymentDto>>>GetPlayerPaymentsAsync(string userId,  CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId))
+            return Result<IReadOnlyList<PlayerPaymentDto>>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId))
         {
             return Result<IReadOnlyList<PlayerPaymentDto>>

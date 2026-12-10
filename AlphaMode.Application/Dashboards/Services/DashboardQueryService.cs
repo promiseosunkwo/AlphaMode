@@ -7,6 +7,7 @@ using AlphaMode.Application.FootballRankings.Interfaces;
 using AlphaMode.Domain.Identity;
 using AlphaMode.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using AlphaMode.Application.Tournaments.Services;
 using System.Linq.Expressions;
 
 namespace AlphaMode.Application.Dashboards.Services;
@@ -14,11 +15,13 @@ namespace AlphaMode.Application.Dashboards.Services;
 public sealed class DashboardQueryService : IDashboardQueryService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
     private readonly IRankingQueryService _rankings;
 
-    public DashboardQueryService(IApplicationDbContext context, IRankingQueryService rankings)
+    public DashboardQueryService(IApplicationDbContext context, IRankingQueryService rankings, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
         _rankings = rankings;
     }
 
@@ -30,11 +33,14 @@ public sealed class DashboardQueryService : IDashboardQueryService
         if (player is null) return Result<UserDashboardDto>.Failure("A player profile is required to view the dashboard.");
 
         var matches = PlayerMatches(player.Id);
-        var completed = matches.Where(x => x.QualificationStageId == null && x.Status == MatchStatus.Completed);
+        var completed = PlayedResults(matches);
         var played = await completed.CountAsync(cancellationToken);
-        var wins = await completed.CountAsync(x => x.WinnerId == player.Id, cancellationToken);
-        var draws = await completed.CountAsync(x => !x.WinnerId.HasValue &&
-            (x.Score == null || x.Score.PlayerOneScore == x.Score.PlayerTwoScore), cancellationToken);
+        var wins = await completed.CountAsync(x => x.ChampionshipStageId == null ? x.WinnerId == player.Id :
+            (x.PlayerOneId == player.Id ? x.Score!.PlayerOneScore > x.Score.PlayerTwoScore : x.Score!.PlayerTwoScore > x.Score.PlayerOneScore),
+            cancellationToken);
+        var draws = await completed.CountAsync(x => x.ChampionshipStageId == null
+            ? !x.WinnerId.HasValue && (x.Score == null || x.Score.PlayerOneScore == x.Score.PlayerTwoScore)
+            : x.Score!.PlayerOneScore == x.Score.PlayerTwoScore, cancellationToken);
         var upcoming = await FilterMatches(matches, MatchListFilter.Upcoming, includeLive: true)
             .OrderBy(x => x.ScheduledAt).ThenBy(x => x.Id).Take(3)
             .Select(MatchProjection).ToListAsync(cancellationToken);
@@ -89,10 +95,15 @@ public sealed class DashboardQueryService : IDashboardQueryService
                 x.Status != TournamentRegistrationStatus.Withdrawn && x.Status != TournamentRegistrationStatus.Cancelled &&
                 x.Status != TournamentRegistrationStatus.Disqualified)
             .Select(x => x.PlayerId);
-        var query = _context.Matches.AsNoTracking().Where(x => x.TournamentId == tournamentId && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null) &&
+        var query = _context.Matches.AsNoTracking().WithPublishedChampionship(_context).Where(x => x.TournamentId == tournamentId && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null) &&
             ((x.PlayerOneId.HasValue && authorizedPlayers.Contains(x.PlayerOneId.Value)) ||
-             (x.PlayerTwoId.HasValue && authorizedPlayers.Contains(x.PlayerTwoId.Value))))
-            .OrderBy(x => x.RoundNumber).ThenBy(x => x.ScheduledAt).ThenBy(x => x.Id);
+             (x.PlayerTwoId.HasValue && authorizedPlayers.Contains(x.PlayerTwoId.Value))) &&
+            (x.ChampionshipStageId == null || x.Status == MatchStatus.Completed ||
+                _context.TournamentStageParticipants.Any(p => p.StageId == x.ChampionshipStageId &&
+                    p.Registration.Player.UserId == userId && p.Registration.Player.IsActive &&
+                    p.Registration.Status == TournamentRegistrationStatus.CheckedIn &&
+                    !_context.ChampionshipExclusions.Any(e => e.StageId == p.StageId && e.RegistrationId == p.RegistrationId))))
+            .OrderBy(x => x.ChampionshipStageId != null).ThenBy(x => x.RoundNumber).ThenBy(x => x.ScheduledAt).ThenBy(x => x.Id);
         return MatchPaging.ReadAsync(query.Select(MatchProjection), page, pageSize, cancellationToken);
     }
 
@@ -103,10 +114,12 @@ public sealed class DashboardQueryService : IDashboardQueryService
             .Select(x => new { x.Id, x.GamerTag }).FirstOrDefaultAsync(cancellationToken);
         if (player is null) return new(displayName, user.GamerTag, user.Email, false, 0, 0, 0, []);
 
-        var completed = PlayerMatches(player.Id).Where(x => x.QualificationStageId == null && x.Status == MatchStatus.Completed &&
+        var completed = PlayedResults(PlayerMatches(player.Id)).Where(x =>
             x.PlayerOneId.HasValue && x.PlayerTwoId.HasValue);
         var played = await completed.CountAsync(cancellationToken);
-        var wins = await completed.CountAsync(x => x.WinnerId == player.Id, cancellationToken);
+        var wins = await completed.CountAsync(x => x.ChampionshipStageId == null ? x.WinnerId == player.Id :
+            (x.PlayerOneId == player.Id ? x.Score!.PlayerOneScore > x.Score.PlayerTwoScore : x.Score!.PlayerTwoScore > x.Score.PlayerOneScore),
+            cancellationToken);
         var registrations = await ActiveRegistrations(player.Id)
             .Where(x => x.Status == TournamentRegistrationStatus.Registered || x.Status == TournamentRegistrationStatus.CheckedIn)
             .Select(x => x.TournamentId)
@@ -118,16 +131,19 @@ public sealed class DashboardQueryService : IDashboardQueryService
 
     public async Task<Result<AdminDashboardDto>> GetAdminDashboardAsync(CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<AdminDashboardDto>.Failure("Access denied.");
+
         var today = DateTime.UtcNow.Date;
         var tomorrow = today.AddDays(1);
-        var live = await _context.Matches.AsNoTracking().Where(x => x.QualificationStageId == null && x.Status == MatchStatus.Live)
+        var live = await _context.Matches.AsNoTracking().WithPublishedChampionship(_context).Where(x => x.QualificationStageId == null && x.Status == MatchStatus.Live)
             .OrderBy(x => x.ScheduledAt).Take(5).Select(MatchProjection).ToListAsync(cancellationToken);
         var dto = new AdminDashboardDto
         {
             ActivePlayers = await _context.Players.CountAsync(x => x.IsActive, cancellationToken),
             ActiveTournaments = await _context.Tournaments.CountAsync(x => x.Status == TournamentStatus.Live, cancellationToken),
             DraftTournaments = await _context.Tournaments.CountAsync(x => x.Status == TournamentStatus.Draft, cancellationToken),
-            MatchesToday = await _context.Matches.CountAsync(x => x.QualificationStageId == null && x.ScheduledAt >= today && x.ScheduledAt < tomorrow, cancellationToken),
+            MatchesToday = await _context.Matches.WithPublishedChampionship(_context).CountAsync(x => x.QualificationStageId == null && x.ScheduledAt >= today && x.ScheduledAt < tomorrow, cancellationToken),
             LiveMatches = live.Count, LiveMatchItems = live
         };
         return Result<AdminDashboardDto>.Success(dto);
@@ -136,7 +152,7 @@ public sealed class DashboardQueryService : IDashboardQueryService
     public Task<PagedResult<UserMatchDto>> GetPublicTournamentMatchesAsync(MatchListFilter filter = MatchListFilter.All,
         int page = 1, int pageSize = MatchPaging.DefaultPageSize, CancellationToken cancellationToken = default)
     {
-        var visible = _context.Matches.AsNoTracking().Where(x => x.TournamentId.HasValue && x.QualificationStageId == null &&
+        var visible = _context.Matches.AsNoTracking().WithPublishedChampionship(_context).Where(x => x.TournamentId.HasValue && x.QualificationStageId == null &&
             x.Tournament!.Status != TournamentStatus.Draft && x.Tournament.Status != TournamentStatus.Cancelled);
         var filtered = FilterMatches(visible, filter, includeLive: false);
         var ordered = filter == MatchListFilter.Upcoming
@@ -154,8 +170,8 @@ public sealed class DashboardQueryService : IDashboardQueryService
             ActivePlayers = await _context.Players.AsNoTracking().CountAsync(x => x.IsActive, cancellationToken),
             PublishedTournaments = await _context.Tournaments.AsNoTracking().CountAsync(
                 x => x.Status != TournamentStatus.Draft && x.Status != TournamentStatus.Cancelled, cancellationToken),
-            CompletedMatches = await _context.Matches.AsNoTracking().CountAsync(
-                x => x.TournamentId.HasValue && x.QualificationStageId == null && x.Status == MatchStatus.Completed, cancellationToken),
+            CompletedMatches = await PlayedResults(_context.Matches.AsNoTracking().WithPublishedChampionship(_context))
+                .CountAsync(x => x.TournamentId.HasValue && x.QualificationStageId == null, cancellationToken),
             PrizesPaid = await _context.Payments.AsNoTracking()
                 .Where(x => x.Type == PaymentType.PrizePayout && x.Status == PaymentStatus.Completed)
                 .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m
@@ -169,7 +185,17 @@ public sealed class DashboardQueryService : IDashboardQueryService
             .Select(x => (Guid?)x.Id).FirstOrDefaultAsync(cancellationToken);
 
     private IQueryable<AlphaMode.Domain.Entities.Match> PlayerMatches(Guid playerId) =>
-        _context.Matches.AsNoTracking().Where(x => x.QualificationStageId == null && (x.PlayerOneId == playerId || x.PlayerTwoId == playerId));
+        _context.Matches.AsNoTracking().WithPublishedChampionship(_context).Where(x => x.QualificationStageId == null &&
+            (x.PlayerOneId == playerId || x.PlayerTwoId == playerId) &&
+            (x.ChampionshipStageId == null || x.Status == MatchStatus.Completed ||
+                _context.TournamentStageParticipants.Any(p => p.StageId == x.ChampionshipStageId &&
+                    p.Registration.PlayerId == playerId && p.Registration.Player.IsActive &&
+                    p.Registration.Status == TournamentRegistrationStatus.CheckedIn &&
+                    !_context.ChampionshipExclusions.Any(e => e.StageId == p.StageId && e.RegistrationId == p.RegistrationId))));
+
+    private static IQueryable<AlphaMode.Domain.Entities.Match> PlayedResults(IQueryable<AlphaMode.Domain.Entities.Match> matches) =>
+        matches.Where(x => x.Status == MatchStatus.Completed &&
+            (x.ChampionshipStageId == null || (x.ResultType == MatchResultType.Played && x.Score != null)));
 
     private static IQueryable<AlphaMode.Domain.Entities.Match> FilterMatches(
         IQueryable<AlphaMode.Domain.Entities.Match> query, MatchListFilter filter, bool includeLive) => filter switch
@@ -197,6 +223,7 @@ public sealed class DashboardQueryService : IDashboardQueryService
         Id = x.Id, TournamentId = x.TournamentId, CompetitionName = x.Tournament != null ? x.Tournament.Name : x.Type.ToString(),
         GameName = x.Game.Name, PlayerOneId = x.PlayerOneId, PlayerOneName = x.PlayerOne != null ? x.PlayerOne.GamerTag : "TBD", PlayerTwoId = x.PlayerTwoId, PlayerTwoName = x.PlayerTwo != null ? x.PlayerTwo.GamerTag : "TBD", WinnerId = x.WinnerId,
         RoundNumber = x.RoundNumber, MatchWeek = x.MatchWeek, ResultType = x.ResultType,
+        IsChampionship = x.ChampionshipStageId != null, UnderReview = x.ChampionshipStageId != null && x.ChampionshipDispute != null,
         PlayerOnePenaltyScore = x.Score != null ? x.Score.PlayerOnePenaltyScore : null,
         PlayerTwoPenaltyScore = x.Score != null ? x.Score.PlayerTwoPenaltyScore : null,
         Status = x.Status, ScheduledAt = x.ScheduledAt, PlayerOneScore = x.Score != null ? x.Score.PlayerOneScore : null,

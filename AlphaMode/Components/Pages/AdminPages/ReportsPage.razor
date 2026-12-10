@@ -1,4 +1,5 @@
 @page "/admin/reports"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 @using AlphaMode.Components.Layout
 @using AlphaMode.Components.Sections.AdminSectionComponents
 @layout AdminLayout

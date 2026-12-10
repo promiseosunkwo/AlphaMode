@@ -458,6 +458,7 @@ else
                             <p class="qualification-places">@tournament.FinalistCount championship places</p>
                             @CheckInDetails
                             <QualificationPanel TournamentId="TournamentId" Personal="true" />
+                            <ChampionshipSection TournamentId="TournamentId" Personal="true" />
                         }
                         else
                         {
@@ -645,6 +646,7 @@ else
                 @if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
                 {
                     <QualificationPanel TournamentId="TournamentId" Personal="true" />
+                    <ChampionshipSection TournamentId="TournamentId" Personal="true" />
                 }
                 <RefreshStatus IsRefreshing="@(isFixturesLoading && fixtures is not null)" />
                 @if (fixturesError is not null && fixtures is not null)

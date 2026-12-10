@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.RegularExpressions;
+using AlphaMode.Application.Tests.Support;
+using AlphaMode.Components;
+using AlphaMode.Domain.Identity;
+using AlphaMode.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using static AlphaMode.Application.Tests.Tournaments.TournamentQualificationSqlServerTests;
+
+namespace AlphaMode.Application.Tests.Tournaments;
+
+public sealed class AdminRoutesHttpTests
+{
+    private const string Password = "TemporaryVerification9";
+
+    [QualificationSqlServerFact]
+    public async Task ActualApplicationChallengesAnonymousAndPlayerAndAllowsAdminAcrossAllRoutes()
+    {
+        var connection = new SqlConnectionStringBuilder
+        {
+            DataSource = Environment.GetEnvironmentVariable(ServerVariable),
+            InitialCatalog = $"AlphaModeAdminAuthorization_{Guid.NewGuid():N}",
+            IntegratedSecurity = true,
+            TrustServerCertificate = true
+        };
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlServer(connection.ConnectionString).Options);
+
+        try
+        {
+            Assert.False(db.Database.HasPendingModelChanges());
+            await db.Database.MigrateAsync();
+            var game = TestData.Game();
+            var tournament = TestData.Tournament(game);
+            tournament.Slug = "authorization-fixture";
+            db.Add(tournament);
+            db.Roles.AddRange(new IdentityRole("Admin") { NormalizedName = "ADMIN" },
+                new IdentityRole("Player") { NormalizedName = "PLAYER" });
+            await db.SaveChangesAsync();
+            var admin = await AddUserAsync(db, "admin-authorization@example.test", "ADMIN");
+            var player = await AddUserAsync(db, "player-authorization@example.test", "PLAYER");
+
+            var appDirectory = FindAppDirectory();
+            var port = FindPort();
+            var address = new Uri($"http://127.0.0.1:{port}");
+            var start = new ProcessStartInfo("dotnet") { WorkingDirectory = appDirectory, UseShellExecute = false };
+            start.ArgumentList.Add(typeof(App).Assembly.Location);
+            start.ArgumentList.Add("--urls");
+            start.ArgumentList.Add(address.ToString());
+            start.Environment["DOTNET_ENVIRONMENT"] = "AdminAuthorizationTests";
+            start.Environment["ASPNETCORE_ENVIRONMENT"] = "AdminAuthorizationTests";
+            start.Environment["ConnectionStrings__DefaultConnection"] = connection.ConnectionString;
+            start.Environment["Features__TournamentWithQualifiers"] = "true";
+            start.Environment["Championship__ResultsEnabled"] = "false";
+            start.Environment["Logging__LogLevel__Default"] = "Warning";
+            start.Environment["HTTP_PROXY"] = "http://127.0.0.1:1";
+            start.Environment["HTTPS_PROXY"] = "http://127.0.0.1:1";
+
+            using var process = Process.Start(start)!;
+            try
+            {
+                using var anonymous = Client(address);
+                using var playerClient = Client(address);
+                using var adminClient = Client(address);
+                await WaitForStartupAsync(process, anonymous);
+                await SignInAsync(playerClient, player);
+                await SignInAsync(adminClient, admin);
+
+                string[] routes =
+                [
+                    "/admin/dashboard", "/admin/games", "/admin/matches", "/admin/notifications",
+                    "/admin/payments", "/admin/players", "/admin/prize-pools", "/admin/registrations",
+                    "/admin/reports", "/admin/settings", "/admin/tournaments",
+                    $"/admin/tournaments/{tournament.Id}/fixtures",
+                    $"/admin/tournaments/{tournament.Id}/participants"
+                ];
+                foreach (var path in routes)
+                {
+                    await AssertDeniedAsync(anonymous, path, "/login");
+                    await AssertDeniedAsync(playerClient, path, "/Account/AccessDenied");
+                    using var response = await adminClient.GetAsync(path);
+                    Assert.True(response.IsSuccessStatusCode, $"{path}: {response.StatusCode}");
+                    var html = await response.Content.ReadAsStringAsync();
+                    Assert.Contains("adm-shell", html);
+                    if (path == "/admin/dashboard")
+                        Assert.Contains("Command centre", html);
+                }
+
+                Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/tournaments")).StatusCode);
+                Assert.Equal(HttpStatusCode.Redirect, (await anonymous.GetAsync("/dashboard")).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await playerClient.GetAsync("/dashboard")).StatusCode);
+                if (Environment.GetEnvironmentVariable("ALPHAMODE_AUTH_TEST_BROWSER") is { Length: > 0 } browser)
+                    await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    private static async Task VerifyInteractiveDashboardAsync(string browser, string appDirectory, Uri address,
+        string player, string admin)
+    {
+        var command = new ProcessStartInfo("node") { WorkingDirectory = appDirectory, UseShellExecute = false };
+        command.ArgumentList.Add("--experimental-websocket");
+        command.ArgumentList.Add(Path.Combine(appDirectory, "Tests", "AdminDashboard.browser.cjs"));
+        command.ArgumentList.Add(browser);
+        command.ArgumentList.Add(address.ToString());
+        command.ArgumentList.Add(player);
+        command.ArgumentList.Add(admin);
+        command.Environment["ALPHAMODE_BROWSER_TEST_PASSWORD"] = Password;
+        using var browserTest = Process.Start(command)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        try
+        {
+            await browserTest.WaitForExitAsync(timeout.Token);
+            Assert.Equal(0, browserTest.ExitCode);
+        }
+        finally
+        {
+            if (!browserTest.HasExited)
+                browserTest.Kill(entireProcessTree: true);
+        }
+    }
+
+    private static async Task AssertDeniedAsync(HttpClient client, string path, string expectedPath)
+    {
+        using var response = await client.GetAsync(path);
+        Assert.True(response.StatusCode == HttpStatusCode.Redirect, $"{path}: {response.StatusCode}");
+        Assert.Equal(expectedPath, new Uri(client.BaseAddress!, response.Headers.Location!).AbsolutePath);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("adm-shell", body);
+        Assert.DoesNotContain("Command centre", body);
+    }
+
+    private static async Task<string> AddUserAsync(ApplicationDbContext db, string email, string roleName)
+    {
+        var user = new ApplicationUser
+        {
+            UserName = email, NormalizedUserName = email.ToUpperInvariant(), Email = email,
+            NormalizedEmail = email.ToUpperInvariant(), SecurityStamp = Guid.NewGuid().ToString()
+        };
+        user.PasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(user, Password);
+        var role = await db.Roles.SingleAsync(item => item.NormalizedName == roleName);
+        db.Users.Add(user);
+        db.UserRoles.Add(new IdentityUserRole<string> { UserId = user.Id, RoleId = role.Id });
+        await db.SaveChangesAsync();
+        return email;
+    }
+
+    private static async Task SignInAsync(HttpClient client, string email)
+    {
+        var html = await client.GetStringAsync("/login");
+        var token = Regex.Match(html, """name="__RequestVerificationToken"\s+value="([^"]+)" """.TrimEnd()).Groups[1].Value;
+        Assert.NotEmpty(token);
+        using var payload = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["_handler"] = "login", ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token),
+            ["Input.Email"] = email, ["Input.Password"] = Password
+        });
+        using var response = await client.PostAsync("/login", payload);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.True(response.Headers.TryGetValues("Set-Cookie", out var cookies) &&
+            cookies.Any(cookie => cookie.StartsWith(".AspNetCore.Identity.Application=", StringComparison.Ordinal)));
+    }
+
+    private static HttpClient Client(Uri address) =>
+        new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = address };
+
+    private static async Task WaitForStartupAsync(Process process, HttpClient client)
+    {
+        for (var attempt = 0; attempt < 80 && !process.HasExited; attempt++)
+        {
+            try
+            {
+                using var response = await client.GetAsync("/login");
+                if (response.IsSuccessStatusCode)
+                    return;
+            }
+            catch (HttpRequestException)
+            {
+                // Kestrel has not started listening yet.
+            }
+            await Task.Delay(250);
+        }
+        throw new InvalidOperationException("The isolated authorization test application did not start.");
+    }
+
+    private static int FindPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static string FindAppDirectory()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "AlphaMode");
+            if (File.Exists(Path.Combine(candidate, "AlphaMode.Web.csproj")))
+                return candidate;
+        }
+        throw new DirectoryNotFoundException("Could not locate the AlphaMode web content root.");
+    }
+}

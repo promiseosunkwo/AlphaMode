@@ -28,14 +28,16 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     private readonly QualificationRosterService _rosters;
     private readonly QualificationOptions _qualification;
+    private readonly IQualificationAdministrator? _actor;
 
     public TournamentRegistrationsService(IApplicationDbContext context, ITournamentPlayerRegistrationService playerRegistrationService,
-        QualificationRosterService rosters, QualificationOptions qualification)
+        QualificationRosterService rosters, QualificationOptions qualification, IQualificationAdministrator? actor = null)
     {
         _context = context;
         _playerRegistrationService = playerRegistrationService;
         _rosters = rosters;
         _qualification = qualification;
+        _actor = actor;
     }
 
 
@@ -51,6 +53,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
             TournamentRegistrationStatus? status = null,
             CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result<PagedResult<TournamentRegistrationDto>>.Failure("Access denied.");
+
         page = Math.Max(page, 1);
 
         pageSize = pageSize <= 0
@@ -178,6 +182,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
             Guid id,
             CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result<TournamentRegistrationDetailsDto>.Failure("Access denied.");
+
         var registration =
             await _context.TournamentRegistrations
                 .AsNoTracking()
@@ -273,6 +279,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         GetTournamentOptionsAsync(
             CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result<IReadOnlyList<TournamentRegistrationTournamentDto>>.Failure("Access denied.");
+
         var tournaments =
             await _context.Tournaments
                 .AsNoTracking()
@@ -303,6 +311,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result> MarkRegisteredAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Confirm, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -347,6 +357,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.CheckIn, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -402,6 +414,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Withdraw, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -445,6 +459,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result> CancelAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Cancel, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -485,6 +501,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         DisqualifyRegistrationRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         var stagedResult = await _rosters.TryChangeAsync(request.RegistrationId, QualifyingRegistrationAction.Disqualify, null, request.Reason, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -549,6 +567,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result<IReadOnlyList<UserTournamentDto>>>GetAvailableForUserAsync(string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<IReadOnlyList<UserTournamentDto>>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId))
         {
             return Result<IReadOnlyList<UserTournamentDto>>
@@ -674,6 +694,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result<TournamentRegistrationResultDto>>RegisterForTournamentAsync(RegisterForTournamentRequest request, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(request.UserId) && !await _actor.IsAdministratorAsync()) return Result<TournamentRegistrationResultDto>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(request.UserId))
         {
             return Result<TournamentRegistrationResultDto>.Failure(
@@ -735,6 +757,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result<IReadOnlyList<MyTournamentDto>>>GetMyTournamentsAsync(string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<IReadOnlyList<MyTournamentDto>>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId))
         {
             return Result<IReadOnlyList<MyTournamentDto>>
@@ -840,6 +864,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         string userId,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<MyTournamentDto>.Failure("Access denied.");
+
         if (tournamentId == Guid.Empty)
         {
             return Result<MyTournamentDto>
@@ -923,6 +949,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result> PlayerCheckInAsync(Guid registrationId, string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(userId)) return Result.Failure("User account could not be identified.");
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.CheckIn, userId, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
@@ -1001,6 +1029,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
 
     public async Task<Result<MyTournamentDetailsDto>>GetPlayerTournamentDetailsAsync(Guid tournamentId, string userId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<MyTournamentDetailsDto>.Failure("Access denied.");
+
         if (tournamentId == Guid.Empty)
         {
             return Result<MyTournamentDetailsDto>
@@ -1155,6 +1185,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         int pageSize = MatchPaging.DefaultPageSize, string? search = null, TournamentRegistrationStatus? status = null,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync()) return Result<AdminTournamentRegisteredParticipantsDto>.Failure("Access denied.");
+
         if (tournamentId == Guid.Empty)
         {
             return Result<AdminTournamentRegisteredParticipantsDto>.Failure("Tournament is required.");

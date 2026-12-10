@@ -74,5 +74,9 @@ public class FixtureMatchDto
 
     public bool HasScore => PlayerOneScore.HasValue && PlayerTwoScore.HasValue;
 
-    public bool IsBye => !PlayerOneId.HasValue || !PlayerTwoId.HasValue;
+    public Guid? BracketNodeId { get; set; }
+    public bool? StructuralBye { get; set; }
+    public bool UnderReview { get; set; }
+    public MatchResultType ResultType { get; set; }
+    public bool IsBye => StructuralBye ?? (!PlayerOneId.HasValue || !PlayerTwoId.HasValue);
 }

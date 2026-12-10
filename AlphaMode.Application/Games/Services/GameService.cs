@@ -1,4 +1,6 @@
-﻿using System.Text.RegularExpressions;
+using AlphaMode.Domain.Enums;
+using AlphaMode.Application.Tournaments.Services;
+using System.Text.RegularExpressions;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Games.DTOs;
@@ -11,15 +13,20 @@ namespace AlphaMode.Application.Games.Services;
 public class GameService : IGameService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
-    public GameService(IApplicationDbContext context)
+    public GameService(IApplicationDbContext context, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
     }
 
     public async Task<Result<IReadOnlyList<GameDto>>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<GameDto>>.Failure("Access denied.");
+
         var games = await _context.Games
             .AsNoTracking()
             .OrderBy(g => g.Name)
@@ -56,7 +63,7 @@ public class GameService : IGameService
                 Platform = g.Platform,
                 ImageUrl = g.ImageUrl,
                 IsActive = g.IsActive,
-                TournamentCount = g.Tournaments.Count,
+                TournamentCount = g.Tournaments.Count(t => t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled),
                 CreatedDate = g.CreatedDate
             })
             .ToListAsync(cancellationToken);
@@ -69,9 +76,10 @@ public class GameService : IGameService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var admin = await _actor.IsAdministratorAsync();
         var game = await _context.Games
             .AsNoTracking()
-            .Where(g => g.Id == id)
+            .Where(g => g.Id == id && (admin || g.IsActive))
             .Select(g => new GameDto
             {
                 Id = g.Id,
@@ -81,7 +89,7 @@ public class GameService : IGameService
                 Platform = g.Platform,
                 ImageUrl = g.ImageUrl,
                 IsActive = g.IsActive,
-                TournamentCount = g.Tournaments.Count,
+                TournamentCount = admin ? g.Tournaments.Count : g.Tournaments.Count(t => t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled),
                 CreatedDate = g.CreatedDate
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -99,6 +107,7 @@ public class GameService : IGameService
         string slug,
         CancellationToken cancellationToken = default)
     {
+        var admin = await _actor.IsAdministratorAsync();
         if (string.IsNullOrWhiteSpace(slug))
         {
             return Result<GameDto>.Failure(
@@ -111,7 +120,7 @@ public class GameService : IGameService
 
         var game = await _context.Games
             .AsNoTracking()
-            .Where(g => g.Slug == normalizedSlug)
+            .Where(g => g.Slug == normalizedSlug && (admin || g.IsActive))
             .Select(g => new GameDto
             {
                 Id = g.Id,
@@ -121,7 +130,7 @@ public class GameService : IGameService
                 Platform = g.Platform,
                 ImageUrl = g.ImageUrl,
                 IsActive = g.IsActive,
-                TournamentCount = g.Tournaments.Count,
+                TournamentCount = admin ? g.Tournaments.Count : g.Tournaments.Count(t => t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled),
                 CreatedDate = g.CreatedDate
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -139,6 +148,9 @@ public class GameService : IGameService
         CreateGameRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<Guid>.Failure("Access denied.");
+
         var validation = ValidateGame(
             request.Name,
             request.Version,
@@ -199,6 +211,9 @@ public class GameService : IGameService
         UpdateGameRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var validation = ValidateGame(
             request.Name,
             request.Version,
@@ -281,6 +296,9 @@ public class GameService : IGameService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var game = await _context.Games
             .FirstOrDefaultAsync(
                 g => g.Id == id,
@@ -311,6 +329,9 @@ public class GameService : IGameService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var game = await _context.Games
             .FirstOrDefaultAsync(
                 g => g.Id == id,
@@ -341,6 +362,9 @@ public class GameService : IGameService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var game = await _context.Games
             .Include(g => g.Tournaments)
             .FirstOrDefaultAsync(

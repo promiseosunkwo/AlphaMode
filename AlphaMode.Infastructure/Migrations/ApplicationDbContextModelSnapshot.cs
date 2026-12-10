@@ -78,6 +78,106 @@ namespace AlphaMode.Infastructure.Migrations
                     b.ToTable("AuditLogs", (string)null);
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipBracketNode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("FirstPredecessorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("FirstRegistrationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RoundNumber")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("SecondPredecessorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("SecondRegistrationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("StageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TournamentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StageId", "FirstPredecessorId");
+
+                    b.HasIndex("StageId", "FirstRegistrationId");
+
+                    b.HasIndex("StageId", "SecondPredecessorId");
+
+                    b.HasIndex("StageId", "SecondRegistrationId");
+
+                    b.HasIndex("StageId", "RoundNumber", "Position")
+                        .IsUnique();
+
+                    b.ToTable("ChampionshipBracketNodes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChampionshipBracketNodes_Inputs", "([RoundNumber] = 1 AND [FirstPredecessorId] IS NULL AND [SecondPredecessorId] IS NULL AND ([FirstRegistrationId] IS NOT NULL OR [SecondRegistrationId] IS NOT NULL) AND ([FirstRegistrationId] IS NULL OR [SecondRegistrationId] IS NULL OR [FirstRegistrationId] <> [SecondRegistrationId])) OR ([RoundNumber] > 1 AND [FirstRegistrationId] IS NULL AND [SecondRegistrationId] IS NULL AND [FirstPredecessorId] IS NOT NULL AND [SecondPredecessorId] IS NOT NULL AND [FirstPredecessorId] <> [SecondPredecessorId] AND [FirstPredecessorId] <> [Id] AND [SecondPredecessorId] <> [Id])");
+
+                            t.HasCheckConstraint("CK_ChampionshipBracketNodes_Position", "[Position] BETWEEN 1 AND 64");
+                        });
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipExclusion", b =>
+                {
+                    b.Property<Guid>("StageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RegistrationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("StageId", "RegistrationId");
+
+                    b.ToTable("ChampionshipExclusions");
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipRound", b =>
+                {
+                    b.Property<Guid>("StageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("TournamentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("StageId", "Number");
+
+                    b.ToTable("ChampionshipRounds", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChampionshipRounds_Number", "[Number] BETWEEN 1 AND 7");
+                        });
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.FootballRatingHistory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -211,6 +311,16 @@ namespace AlphaMode.Infastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ChampionshipDispute")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("ChampionshipNodeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ChampionshipStageId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("CreatedBy")
                         .HasColumnType("nvarchar(max)");
 
@@ -289,11 +399,17 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ChampionshipNodeId")
+                        .IsUnique()
+                        .HasFilter("[ChampionshipNodeId] IS NOT NULL");
+
                     b.HasIndex("GameId");
 
                     b.HasIndex("PlayerOneId");
 
                     b.HasIndex("PlayerTwoId");
+
+                    b.HasIndex("TournamentId");
 
                     b.HasIndex("WinnerId");
 
@@ -304,17 +420,19 @@ namespace AlphaMode.Infastructure.Migrations
                     b.HasIndex("QualificationStageId", "QualificationRoundId", "Status")
                         .HasFilter("[QualificationStageId] IS NOT NULL");
 
-                    b.HasIndex("TournamentId");
-
                     b.HasIndex("TournamentId", "QualificationStageId", "QualificationRoundId");
 
                     b.HasIndex("Type", "Status", "ScheduledAt");
+
+                    b.HasIndex("TournamentId", "ChampionshipStageId", "RoundNumber", "ChampionshipNodeId");
 
                     b.HasIndex(new[] { "QualificationStageId", "QualificationRoundId", "Id" }, "IX_Matches_QualificationAssignmentOwner")
                         .IsUnique();
 
                     b.ToTable("Matches", null, t =>
                         {
+                            t.HasCheckConstraint("CK_Matches_Championship", "([ChampionshipStageId] IS NULL AND [ChampionshipNodeId] IS NULL AND [ChampionshipDispute] IS NULL) OR ([ChampionshipStageId] IS NOT NULL AND [ChampionshipNodeId] IS NOT NULL AND [TournamentId] IS NOT NULL AND [QualificationStageId] IS NULL AND [Type] = 1)");
+
                             t.HasCheckConstraint("CK_Matches_Qualification", "([QualificationRoundId] IS NULL AND [QualificationStageId] IS NULL AND [QualificationSlot] IS NULL AND [QualificationDispute] IS NULL) OR ([QualificationRoundId] IS NOT NULL AND [QualificationStageId] IS NOT NULL AND [TournamentId] IS NOT NULL AND [QualificationSlot] IS NOT NULL AND [QualificationSlot] > 0 AND [IsRanked] = 0)");
                         });
                 });
@@ -962,8 +1080,19 @@ namespace AlphaMode.Infastructure.Migrations
             modelBuilder.Entity("AlphaMode.Domain.Entities.TournamentStage", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ChampionConfirmedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ChampionRegistrationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ChampionshipDrawPreparedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ChampionshipDrawVersion")
+                        .HasColumnType("int");
 
                     b.Property<string>("CreatedBy")
                         .HasColumnType("nvarchar(max)");
@@ -1003,6 +1132,8 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Id", "ChampionRegistrationId");
+
                     b.HasIndex("TournamentId", "Ordinal")
                         .IsUnique();
 
@@ -1012,6 +1143,10 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.ToTable("TournamentStages", null, t =>
                         {
+                            t.HasCheckConstraint("CK_TournamentStages_ChampionConfirmation", "([ChampionConfirmedAtUtc] IS NULL AND [ChampionRegistrationId] IS NULL) OR ([Kind] = 2 AND [ChampionConfirmedAtUtc] IS NOT NULL AND [ChampionRegistrationId] IS NOT NULL AND [ChampionshipDrawPreparedAtUtc] IS NOT NULL AND [ChampionConfirmedAtUtc] >= [ChampionshipDrawPreparedAtUtc])");
+
+                            t.HasCheckConstraint("CK_TournamentStages_ChampionshipDraw", "([ChampionshipDrawPreparedAtUtc] IS NULL AND [ChampionshipDrawVersion] IS NULL) OR ([Kind] = 2 AND [ChampionshipDrawPreparedAtUtc] IS NOT NULL AND [ChampionshipDrawVersion] IS NOT NULL AND [ChampionshipDrawVersion] > 0)");
+
                             t.HasCheckConstraint("CK_TournamentStages_Entrants", "([Kind] = 1 AND [RequiredEntrants] IS NULL) OR ([Kind] = 2 AND [RequiredEntrants] IS NOT NULL AND [RequiredEntrants] >= 2)");
 
                             t.HasCheckConstraint("CK_TournamentStages_Ordinal", "[Ordinal] >= 1");
@@ -1026,6 +1161,9 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Property<Guid>("RegistrationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("ChampionshipSeed")
+                        .HasColumnType("int");
+
                     b.Property<Guid?>("QualifiedFromStageId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1037,15 +1175,22 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.HasKey("StageId", "RegistrationId");
 
-                    b.HasIndex("TournamentId", "RegistrationId");
+                    b.HasIndex("StageId", "ChampionshipSeed")
+                        .IsUnique()
+                        .HasFilter("[ChampionshipSeed] IS NOT NULL");
 
-                    b.HasIndex("QualifiedFromStageId", "QualifiedInRoundId", "RegistrationId");
+                    b.HasIndex("TournamentId", "RegistrationId");
 
                     b.HasIndex("TournamentId", "StageId");
 
+                    b.HasIndex("QualifiedFromStageId", "QualifiedInRoundId", "RegistrationId");
+
                     b.HasIndex("TournamentId", "QualifiedFromStageId", "RegistrationId");
 
-                    b.ToTable("TournamentStageParticipants", (string)null);
+                    b.ToTable("TournamentStageParticipants", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_TournamentStageParticipants_ChampionshipSeed", "[ChampionshipSeed] IS NULL OR ([ChampionshipSeed] BETWEEN 1 AND 128 AND [QualifiedFromStageId] IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.TournamentStanding", b =>
@@ -1316,6 +1461,57 @@ namespace AlphaMode.Infastructure.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipBracketNode", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.ChampionshipBracketNode", null)
+                        .WithMany()
+                        .HasForeignKey("StageId", "FirstPredecessorId")
+                        .HasPrincipalKey("StageId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentStageParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("StageId", "FirstRegistrationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.ChampionshipBracketNode", null)
+                        .WithMany()
+                        .HasForeignKey("StageId", "SecondPredecessorId")
+                        .HasPrincipalKey("StageId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentStageParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("StageId", "SecondRegistrationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.ChampionshipRound", null)
+                        .WithMany()
+                        .HasForeignKey("TournamentId", "StageId", "RoundNumber")
+                        .HasPrincipalKey("TournamentId", "StageId", "Number")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipExclusion", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentStageParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("StageId", "RegistrationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipRound", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentStage", null)
+                        .WithMany()
+                        .HasForeignKey("TournamentId", "StageId")
+                        .HasPrincipalKey("TournamentId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.FootballRatingHistory", b =>
                 {
                     b.HasOne("AlphaMode.Domain.Entities.Game", "Game")
@@ -1383,6 +1579,12 @@ namespace AlphaMode.Infastructure.Migrations
                         .WithMany()
                         .HasForeignKey("TournamentId", "QualificationStageId", "QualificationRoundId")
                         .HasPrincipalKey("TournamentId", "StageId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.ChampionshipBracketNode", null)
+                        .WithMany()
+                        .HasForeignKey("TournamentId", "ChampionshipStageId", "RoundNumber", "ChampionshipNodeId")
+                        .HasPrincipalKey("TournamentId", "StageId", "RoundNumber", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Game");
@@ -1584,6 +1786,11 @@ namespace AlphaMode.Infastructure.Migrations
                         .HasForeignKey("TournamentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentStageParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("Id", "ChampionRegistrationId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Tournament");
                 });

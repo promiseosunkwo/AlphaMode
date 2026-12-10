@@ -10,9 +10,12 @@ namespace AlphaMode.Application.Tournaments.Services;
 public enum QualifyingRegistrationAction { CheckIn, Withdraw, Cancel, Disqualify, Confirm }
 
 public sealed class QualificationRosterService(IApplicationDbContext context, ITournamentRegistrationLock registrationLock,
-    QualificationOptions options, TimeProvider clock)
+    QualificationOptions options, TimeProvider clock, IQualificationAdministrator? actor = null)
 {
-    public Task<Result<int>> LockAsync(Guid tournamentId, CancellationToken cancellationToken = default) =>
+    public async Task<Result<int>> LockAsync(Guid tournamentId, CancellationToken cancellationToken = default)
+    {
+        if (!await actor.IsAdministratorAsync()) return Result<int>.Failure("Access denied.");
+        return await
         registrationLock.ExecuteAsync<int>(tournamentId, async token =>
         {
             var tournament = await context.Tournaments.Include(t => t.Stages)
@@ -44,9 +47,10 @@ public sealed class QualificationRosterService(IApplicationDbContext context, IT
             await context.SaveChangesAsync(token);
             return Result<int>.Success(eligibleIds.Count, $"Qualification roster locked with {eligibleIds.Count} eligible players.");
         }, cancellationToken);
+    }
 
     // A null result means the registration belongs to the legacy path.
-    public async Task<Result?> TryChangeAsync(Guid registrationId, QualifyingRegistrationAction action,
+    internal async Task<Result?> TryChangeAsync(Guid registrationId, QualifyingRegistrationAction action,
         string? ownerUserId, string? reason, CancellationToken cancellationToken)
     {
         var tournamentId = await context.TournamentRegistrations.AsNoTracking()

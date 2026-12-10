@@ -45,7 +45,7 @@
                             <p>@tournament.Description</p>
                             <div>
                                 <a class="public-button" href="/register">Join AlphaMode</a>
-                                @if (fixtures?.FixturesGenerated == true)
+                                @if (fixtures?.FixturesGenerated == true || tournament.EntryMode == AlphaMode.Domain.Enums.TournamentEntryMode.TournamentWithQualifiers)
                                 {
                                     <a class="public-button secondary" href="/tournaments/@tournament.Id/bracket">Open full bracket</a>
                                 }
@@ -65,6 +65,7 @@
                         {
                             <QualificationFacts />
                             <QualificationPanel TournamentId="tournament.Id" />
+                            <ChampionshipSection TournamentId="tournament.Id" />
                         }
                         <div class="public-section-heading"><div><span>Schedule</span><h2>Tournament fixtures</h2></div></div>
                         <LoadingSection IsLoading="fixturesLoading" Label="Loading tournament fixtures">

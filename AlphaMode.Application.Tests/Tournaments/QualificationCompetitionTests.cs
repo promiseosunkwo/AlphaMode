@@ -22,11 +22,13 @@ using AlphaMode.Infrastructure.Persistence;
 using AlphaMode.Infastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using static AlphaMode.Application.Tests.Tournaments.TournamentQualificationSqlServerTests;
 
 namespace AlphaMode.Application.Tests.Tournaments;
 
-public sealed class QualificationCompetitionTests
+public sealed class QualificationCompetitionTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Theory]
     [InlineData(32, 32, 0, 0, 0)]
@@ -114,7 +116,15 @@ public sealed class QualificationCompetitionTests
             await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE dbo.Matches SET IsRanked = 1 WHERE Id = {opening[0].Id}"));
 
-            Success(await Command((q, _) => q.PublishAsync(tournament.Id, first.Id)));
+            Assert.False((await Command((q, _) => q.PublishAsync(tournament.Id, first.Id))).Succeeded);
+            Assert.Equal(TournamentStatus.Upcoming, (await db.Tournaments.AsNoTracking().SingleAsync(t => t.Id == tournament.Id)).Status);
+            Assert.Null((await db.QualificationRounds.AsNoTracking().SingleAsync(r => r.Id == first.Id)).PublishedAtUtc);
+            clock.UtcNow = tournament.StartDate;
+            Assert.All(await Task.WhenAll(
+                Command((q, _) => q.PublishAsync(tournament.Id, first.Id)),
+                Command((q, _) => q.PublishAsync(tournament.Id, first.Id))), Success);
+            Assert.Equal(TournamentStatus.Live, (await db.Tournaments.AsNoTracking().SingleAsync(t => t.Id == tournament.Id)).Status);
+            clock.UtcNow = tournament.EndDate.AddDays(1);
             var scores = await Task.WhenAll(
                 Command((_, m) => m.SubmitResultAsync(Score(opening[0].Id, 1, 0))),
                 Command((_, m) => m.SubmitResultAsync(Score(opening[0].Id, 1, 0))));
@@ -178,6 +188,124 @@ public sealed class QualificationCompetitionTests
             await db.SaveChangesAsync();
             Assert.Equal(sequence, await SequenceAsync(db));
             Assert.Equal(baseline, await SnapshotAsync(db));
+            Assert.Equal(TournamentStatus.Live, (await db.Tournaments.AsNoTracking().SingleAsync(t => t.Id == tournament.Id)).Status);
+
+            const string qualificationMigration = "20261209202820_AddKnockoutQualification";
+            var migrator = db.GetService<IMigrator>();
+            await migrator.MigrateAsync(qualificationMigration);
+            var before = await HistoricalSnapshotAsync(db);
+            await migrator.MigrateAsync();
+            var after = await HistoricalSnapshotAsync(db);
+            Assert.Equal(before, after);
+            foreach (var entry in after)
+                output.WriteLine($"Historical pre/post {entry}");
+
+            var championship = await db.TournamentStages.SingleAsync(s => s.Id == finalists[0].StageId);
+            var firstRegistration = finalists[0].RegistrationId;
+            var secondRegistration = finalists[1].RegistrationId;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE dbo.TournamentStageParticipants SET ChampionshipSeed = 1
+                WHERE StageId = {championship.Id} AND RegistrationId = {firstRegistration};
+                """);
+            await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE dbo.TournamentStageParticipants SET ChampionshipSeed = 1
+                WHERE StageId = {championship.Id} AND RegistrationId = {secondRegistration};
+                """));
+
+            db.ChampionshipRounds.Add(new ChampionshipRound
+            {
+                StageId = championship.Id, TournamentId = tournament.Id, Number = 1
+            });
+            await db.SaveChangesAsync();
+            var node = new ChampionshipBracketNode
+            {
+                Id = Guid.NewGuid(), StageId = championship.Id, TournamentId = tournament.Id,
+                RoundNumber = 1, Position = 1, FirstRegistrationId = firstRegistration, SecondRegistrationId = secondRegistration
+            };
+            db.ChampionshipBracketNodes.Add(node);
+            await db.SaveChangesAsync();
+            Assert.NotEmpty(node.Version);
+            var otherVersion = node.Version.ToArray();
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.ChampionshipBracketNodes SET Position = 2 WHERE Id = {node.Id}");
+            node.Position = 3;
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => db.SaveChangesAsync());
+            db.ChangeTracker.Clear();
+            Assert.NotEqual(otherVersion, (await db.ChampionshipBracketNodes.AsNoTracking().SingleAsync()).Version);
+            await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO dbo.ChampionshipBracketNodes (Id, TournamentId, StageId, RoundNumber, Position, FirstRegistrationId)
+                VALUES ({Guid.NewGuid()}, {tournament.Id}, {championship.Id}, 1, 2, {firstRegistration});
+                """));
+            await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE dbo.Matches SET ChampionshipStageId = {championship.Id}, ChampionshipNodeId = {node.Id}
+                WHERE Id = {opening[0].Id};
+                """));
+
+            var otherStage = await db.TournamentStages.AsNoTracking()
+                .SingleAsync(s => s.TournamentId == shortfall.Id && s.Kind == TournamentStageKind.Championship);
+            await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO dbo.ChampionshipRounds (TournamentId, StageId, Number)
+                VALUES ({tournament.Id}, {otherStage.Id}, 2);
+                """));
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO dbo.ChampionshipRounds (TournamentId, StageId, Number)
+                VALUES ({tournament.Id}, {championship.Id}, 2);
+                """);
+            await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO dbo.ChampionshipBracketNodes
+                    (Id, TournamentId, StageId, RoundNumber, Position, FirstPredecessorId, SecondPredecessorId)
+                VALUES ({Guid.NewGuid()}, {tournament.Id}, {championship.Id}, 2, 1, {node.Id}, {Guid.NewGuid()});
+                """));
+
+            var ownedMatch = new Match
+            {
+                Id = Guid.NewGuid(), TournamentId = tournament.Id, GameId = game.Id,
+                Type = AlphaMode.Domain.Enums.MatchType.Tournament, Status = MatchStatus.Pending,
+                ChampionshipStageId = championship.Id, ChampionshipNodeId = node.Id, RoundNumber = 1
+            };
+            db.Matches.Add(ownedMatch);
+            await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO dbo.Matches
+                    (Id, TournamentId, GameId, [Type], IsRanked, RoundNumber, [Status], ResultType, CreatedDate,
+                    ChampionshipStageId, ChampionshipNodeId)
+                VALUES ({Guid.NewGuid()}, {tournament.Id}, {game.Id}, 1, 0, 1, {(int)MatchStatus.Pending}, 0, {clock.UtcNow},
+                    {championship.Id}, {node.Id});
+                """));
+
+
+            var raceTournament = SeedTournament(db, game, players.Take(3).ToArray(), 2, clock.UtcNow, "publication-race");
+            await db.SaveChangesAsync();
+            Success(await Command((q, _) => q.PrepareAsync(raceTournament.Id)));
+            var raceRound = await db.QualificationRounds.AsNoTracking().SingleAsync(r => r.TournamentId == raceTournament.Id);
+            clock.UtcNow = raceTournament.EndDate.AddMinutes(1);
+
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TRIGGER dbo.RejectQualificationPublication ON dbo.AuditLogs AFTER INSERT AS
+                IF EXISTS (SELECT 1 FROM inserted WHERE [Action] = 'QualificationRoundPublished')
+                    THROW 51002, 'Injected publication failure.', 1;
+                """);
+            try
+            {
+                Assert.False((await Command((q, _) => q.PublishAsync(raceTournament.Id, raceRound.Id))).Succeeded);
+                Assert.Null((await db.QualificationRounds.AsNoTracking().SingleAsync(r => r.Id == raceRound.Id)).PublishedAtUtc);
+                Assert.Equal(TournamentStatus.Upcoming, (await db.Tournaments.AsNoTracking().SingleAsync(t => t.Id == raceTournament.Id)).Status);
+            }
+            finally
+            {
+                await db.Database.ExecuteSqlRawAsync("DROP TRIGGER dbo.RejectQualificationPublication");
+            }
+
+            await using var cancellationDb = new ApplicationDbContext(options);
+            var lifecycle = new TournamentLifecycleService(cancellationDb, new TournamentReadinessService(cancellationDb),
+                new QualificationOptions(true), new SqlServerTournamentRegistrationLock(cancellationDb), TestActor.Admin);
+            var outcomes = await Task.WhenAll(
+                Command((q, _) => q.PublishAsync(raceTournament.Id, raceRound.Id)),
+                lifecycle.CancelAsync(raceTournament.Id));
+            Assert.Single(outcomes.Where(r => r.Succeeded));
+            var raceParent = await db.Tournaments.AsNoTracking().SingleAsync(t => t.Id == raceTournament.Id);
+            var published = (await db.QualificationRounds.AsNoTracking().SingleAsync(r => r.Id == raceRound.Id)).PublishedAtUtc;
+            Assert.Equal(outcomes[0].Succeeded ? TournamentStatus.Live : TournamentStatus.Cancelled, raceParent.Status);
+            Assert.Equal(outcomes[0].Succeeded, published.HasValue);
         }
         finally
         {
@@ -191,7 +319,7 @@ public sealed class QualificationCompetitionTests
                 new QualificationOptions(true), clock, new Actor(admin));
             var standings = new AlphaModeStandingService(context);
             return await run(qualification, new TournamentMatchService(context, new MatchResultProcessor(context, standings),
-                new ApplicationTransaction(context), standings, new FootballRatingService(context), qualification));
+                new ApplicationTransaction(context), standings, new FootballRatingService(context), qualification, actor: TestActor.Admin));
         }
 
         Task<List<Match>> Fixtures(Guid roundId) => db.Matches.AsNoTracking()
@@ -236,6 +364,7 @@ public sealed class QualificationCompetitionTests
                     Assert.Equal(target, await db.TournamentStageParticipants.CountAsync(p => p.Stage.TournamentId == tournament.Id &&
                         p.Stage.Kind == TournamentStageKind.Championship && p.QualifiedFromStageId != null && p.QualifiedInRoundId == null));
                     Assert.False(await db.QualificationRounds.AnyAsync(r => r.TournamentId == tournament.Id));
+                    Assert.Equal(TournamentStatus.Upcoming, await db.Tournaments.Where(t => t.Id == tournament.Id).Select(t => t.Status).SingleAsync());
                     continue;
                 }
 
@@ -258,6 +387,7 @@ public sealed class QualificationCompetitionTests
                     Assert.Contains("No qualification rounds are available yet.", withheld);
                     Assert.DoesNotContain("Publish round", withheld);
                 }
+                clock.UtcNow = tournament.StartDate;
                 Success(await engine.PublishAsync(tournament.Id, draw.Id));
                 if (size == 40)
                 {
@@ -343,6 +473,35 @@ public sealed class QualificationCompetitionTests
             });
         }
     }
+
+    private static async Task<string[]> HistoricalSnapshotAsync(ApplicationDbContext db)
+    {
+        var tables = new[] { "Tournaments", "TournamentRegistrations", "Players", "Matches", "MatchScores", "TournamentStages", "TournamentStageParticipants",
+            "QualificationRounds", "QualificationAssignments", "QualificationExclusions", "Rankings", "FootballRatingHistories" };
+        var snapshot = new List<string>();
+        foreach (var table in tables)
+        {
+            var rows = await db.Database.SqlQuery<string>($"""
+                DECLARE @table nvarchar(257) = N'dbo.' + QUOTENAME({table});
+                DECLARE @columns nvarchar(max), @order nvarchar(max), @sql nvarchar(max);
+                SELECT @columns = STRING_AGG(QUOTENAME(name), ',') WITHIN GROUP (ORDER BY column_id)
+                FROM sys.columns WHERE object_id = OBJECT_ID(@table)
+                AND name NOT IN ('ChampionshipStageId','ChampionshipNodeId','ChampionshipDispute','ChampionshipDrawPreparedAtUtc',
+                    'ChampionshipDrawVersion','ChampionConfirmedAtUtc','ChampionRegistrationId','ChampionshipSeed');
+                SELECT @order = STRING_AGG(QUOTENAME(c.name), ',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+                FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                WHERE i.object_id = OBJECT_ID(@table) AND i.is_primary_key = 1;
+                SET @sql = N'SELECT CONCAT(COUNT_BIG(*), '':'', CONVERT(varchar(64), HASHBYTES(''SHA2_256'',
+                    (SELECT ' + @columns + ' FROM ' + @table + ' ORDER BY ' + @order + ' FOR JSON PATH, INCLUDE_NULL_VALUES)), 2)) AS [Value]
+                    FROM ' + @table + ';';
+                EXEC sp_executesql @sql;
+                """).ToListAsync();
+            snapshot.Add($"{table} {Assert.Single(rows)}");
+        }
+        return snapshot.ToArray();
+    }
+
 
     private sealed class Authentication(ClaimsPrincipal principal) : AuthenticationStateProvider
     {

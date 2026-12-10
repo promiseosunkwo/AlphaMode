@@ -1,0 +1,188 @@
+@using System.Security.Claims
+@using AlphaMode.Application.TournamentFixtures.DTOs
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Components.Pages.UserPages
+@using AlphaMode.Domain.Enums
+@using Microsoft.AspNetCore.Components.Authorization
+@inject AuthenticationStateProvider Authentication
+@inject IServiceScopeFactory ScopeFactory
+@inject ILogger<ChampionshipSection> Logger
+
+<section class="championship-section" aria-label="Championship" aria-busy="@loading">
+    <div class="championship-heading">
+        <h2>Championship</h2>
+        <button type="button" class="portal-button" disabled="@loading" @onclick="LoadAsync">Refresh championship</button>
+    </div>
+
+    @if (error)
+    {
+        <p role="status">Championship information could not be loaded.</p>
+    }
+    else if (championship is null)
+    {
+        <p role="status">@(loading ? "Loading championship…" : "Championship information is unavailable.")</p>
+    }
+    else
+    {
+        <div class="championship-state" role="status">
+            @if (championship.Champion is string champion)
+            {
+                <strong>@(championship.ChampionConfirmed ? "Champion" : "Provisional champion") · @champion</strong>
+            }
+            @if (championship.Status == TournamentStatus.Completed)
+            {
+                <span>Tournament completed</span>
+            }
+            else if (championship.Rounds.Count > 0)
+            {
+                <span>Current published round · @championship.Rounds[^1].Number</span>
+            }
+            else
+            {
+                <span>@(championship.QualificationFinalized ? "Finalists confirmed · awaiting publication" : "Qualification in progress")</span>
+            }
+        </div>
+        @if (Personal && championship.ViewerFinalistId is Guid player)
+        {
+            <p><strong>You qualified for the championship.</strong></p>
+            @if (FindProgress(player) is { } progress)
+            {
+                <p class="championship-progress">
+                    Round @progress.Round · Bracket position @progress.Node.Position
+                    @if (progress.Entrant.Seed is int seed)
+                    {
+                        <span> · Seed @seed</span>
+                    }
+                    @if (progress.Opponent is { } opponent)
+                    {
+                        <span> · Opponent: @opponent.Name</span>
+                    }
+                    @if (progress.Node.ScheduledAt is DateTime time)
+                    {
+                        <span> · @Utc(time).ToLocalTime().ToString("dd MMM yyyy · HH:mm")</span>
+                    }
+                    <span> · @ProgressLabel(progress.Node, player)</span>
+                    @if (progress.Node.OneScore is int one && progress.Node.TwoScore is int two)
+                    {
+                        <span> · Your score @(progress.Node.One?.Id == player ? $"{one}–{two}" : $"{two}–{one}")</span>
+                    }
+                </p>
+            }
+            else
+            {
+                <p>Your bracket position will appear when the round is published.</p>
+            }
+        }
+
+        @if (bracket is not null)
+        {
+            <SingleEliminationBracket Fixtures="bracket" />
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public Guid TournamentId { get; set; }
+    [Parameter] public bool Personal { get; set; }
+    private readonly AlphaMode.Services.ReadVersion version = new();
+    private PublishedChampionship? championship;
+    private TournamentFixtureDto? bracket;
+    private bool loading;
+    private bool error;
+    private (Guid TournamentId, bool Personal)? requested;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (requested == (TournamentId, Personal)) return Task.CompletedTask;
+        requested = (TournamentId, Personal);
+        championship = null;
+        bracket = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var read = version.Begin();
+        var tournamentId = TournamentId;
+        loading = true;
+        error = false;
+        try
+        {
+            string? userId = null;
+            if (Personal)
+            {
+                var identity = (await Authentication.GetAuthenticationStateAsync()).User;
+                if (identity.Identity?.IsAuthenticated == true)
+                    userId = identity.FindFirstValue(ClaimTypes.NameIdentifier);
+            }
+
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var data = await scope.ServiceProvider.GetRequiredService<ChampionshipQueryService>()
+                .GetAsync(tournamentId, userId);
+            if (!version.IsCurrent(read)) return;
+            championship = data;
+            bracket = data?.Rounds.Count > 0 ? ToBracket(data) : null;
+        }
+        catch (Exception ex)
+        {
+            if (!version.IsCurrent(read)) return;
+            Logger.LogWarning(ex, "Unable to load published championship {TournamentId}", tournamentId);
+            error = true;
+        }
+        finally
+        {
+            if (version.IsCurrent(read)) loading = false;
+        }
+    }
+
+    private (int Round, PublishedChampionshipNode Node, PublishedChampionshipEntrant Entrant,
+        PublishedChampionshipEntrant? Opponent)? FindProgress(Guid player)
+    {
+        foreach (var round in championship!.Rounds.Reverse())
+        {
+            foreach (var node in round.Nodes)
+            {
+                if (node.One is { } one && one.Id == player) return (round.Number, node, one, node.Two);
+                if (node.Two is { } two && two.Id == player) return (round.Number, node, two, node.One);
+            }
+        }
+        return null;
+    }
+
+    private string ProgressLabel(PublishedChampionshipNode node, Guid player)
+    {
+        if (node.UnderReview || node.ResultType == MatchResultType.DoubleForfeit) return "Under review";
+        if (championship?.ChampionId == player)
+            return championship!.ChampionConfirmed ? "Champion" : "Provisional champion";
+        if (node.WinnerId == player && node.IsBye) return "Advanced by bye";
+        if (node.WinnerId == player && node.ResultType == MatchResultType.Walkover) return "Advanced by walkover";
+        if (node.WinnerId == player) return "Advanced";
+        if (node.WinnerId.HasValue) return "Eliminated";
+        return node.Status is null ? "Awaiting opponent" : node.Status.Value.ToString();
+    }
+
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+    private static TournamentFixtureDto ToBracket(PublishedChampionship data) => new()
+    {
+        EntryMode = TournamentEntryMode.TournamentWithQualifiers,
+        FixturesGenerated = true,
+        Rounds = data.Rounds.Select(round => new FixtureRoundDto
+        {
+            RoundNumber = round.Number,
+            Name = data.Target > 1 && (1 << round.Number) >= data.Target ? "Final" : $"Championship round {round.Number}",
+            Matches = round.Nodes.Select(node => new FixtureMatchDto
+            {
+                BracketNodeId = node.Id, MatchId = node.MatchId, RoundNumber = round.Number,
+                PlayerOneId = node.One?.Id, PlayerTwoId = node.Two?.Id,
+                PlayerOneName = node.One?.Name ?? "Awaiting opponent", PlayerTwoName = node.Two?.Name ?? "Awaiting opponent",
+                PlayerOneScore = node.OneScore, PlayerTwoScore = node.TwoScore,
+                PlayerOnePenaltyScore = node.OnePenalties, PlayerTwoPenaltyScore = node.TwoPenalties,
+                WentToExtraTime = node.WentToExtraTime,
+                WinnerId = node.WinnerId, StructuralBye = node.IsBye, UnderReview = node.UnderReview,
+                ScheduledAt = node.ScheduledAt is DateTime scheduled ? Utc(scheduled) : null,
+                Status = node.Status ?? MatchStatus.Pending, ResultType = node.ResultType ?? MatchResultType.Played
+            }).ToArray()
+        }).ToArray()
+    };
+}

@@ -153,6 +153,7 @@ else
     {
         <QualificationPanel TournamentId="TournamentId" Management="true" RefreshVersion="qualificationRefreshVersion"
                             OnChanged="ReloadQualificationFixturesAsync" />
+        <ChampionshipPanel TournamentId="TournamentId" RefreshVersion="qualificationRefreshVersion" />
     }
 
     @if (!VisibleRounds.Any() && fixture.EntryMode != TournamentEntryMode.TournamentWithQualifiers)

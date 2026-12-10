@@ -1,4 +1,6 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Domain.Enums;
+using AlphaMode.Application.Tournaments.Services;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.PrizePools.DTOs;
 using AlphaMode.Application.PrizePools.Interfaces;
@@ -11,11 +13,13 @@ namespace AlphaMode.Application.PrizePools.Services;
 public class PrizePoolService : IPrizePoolService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
     public PrizePoolService(
-        IApplicationDbContext context)
+        IApplicationDbContext context, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
     }
 
 
@@ -26,6 +30,9 @@ public class PrizePoolService : IPrizePoolService
     public async Task<Result<IReadOnlyList<PrizePoolDto>>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<PrizePoolDto>>.Failure("Access denied.");
+
         var prizePools = await _context.PrizePools
             .AsNoTracking()
             .OrderByDescending(x => x.CreatedDate)
@@ -74,6 +81,9 @@ public class PrizePoolService : IPrizePoolService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PrizePoolDto>.Failure("Access denied.");
+
         var prizePool = await _context.PrizePools
             .AsNoTracking()
             .Where(x => x.Id == id)
@@ -129,9 +139,11 @@ public class PrizePoolService : IPrizePoolService
         Guid tournamentId,
         CancellationToken cancellationToken = default)
     {
+        var admin = await _actor.IsAdministratorAsync();
         var prizePool = await _context.PrizePools
             .AsNoTracking()
-            .Where(x => x.TournamentId == tournamentId)
+            .Where(x => x.TournamentId == tournamentId && (admin ||
+                (x.Tournament.Status != TournamentStatus.Draft && x.Tournament.Status != TournamentStatus.Cancelled)))
             .Select(x => new PrizePoolDto
             {
                 Id = x.Id,
@@ -185,6 +197,9 @@ public class PrizePoolService : IPrizePoolService
         CreatePrizePoolRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<Guid>.Failure("Access denied.");
+
         var validation = ValidatePrizePool(
             request.TotalPrize,
             request.Currency,
@@ -278,6 +293,9 @@ public class PrizePoolService : IPrizePoolService
         UpdatePrizePoolRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var validation = ValidatePrizePool(
             request.TotalPrize,
             request.Currency,
@@ -448,6 +466,9 @@ public class PrizePoolService : IPrizePoolService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var prizePool =
             await _context.PrizePools
                 .FirstOrDefaultAsync(

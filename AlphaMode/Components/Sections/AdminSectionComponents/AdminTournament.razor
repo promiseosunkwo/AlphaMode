@@ -263,7 +263,7 @@
                                                     </button>
                                                 }
 
-                                                else if (tournament.Status == TournamentStatus.Live)
+                                                else if (tournament.Status == TournamentStatus.Live && tournament.EntryMode == TournamentEntryMode.DirectEntry)
                                                 {
                                                     <button type="button"
                                                             class="adm-table-action lifecycle-complete"

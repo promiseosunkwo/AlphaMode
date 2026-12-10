@@ -21,6 +21,18 @@ public sealed class UserDashboardDto
 
 public sealed class UserMatchDto
 {
+    public bool IsChampionship { get; init; }
+    public bool UnderReview { get; init; }
+    public bool IsAdministrativeOutcome => ResultType is MatchResultType.Walkover or MatchResultType.DoubleForfeit;
+
+    public string StatusLabel => IsChampionship
+        ? UnderReview ? "Under review" : ResultType switch
+        {
+            MatchResultType.Walkover => "Walkover",
+            MatchResultType.DoubleForfeit => "Double default",
+            _ => Status.ToString()
+        }
+        : Status.ToString();
     public Guid Id { get; init; }
     public Guid? TournamentId { get; init; }
     public string CompetitionName { get; init; } = string.Empty;

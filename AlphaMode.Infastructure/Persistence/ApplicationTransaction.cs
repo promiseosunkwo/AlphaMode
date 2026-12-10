@@ -18,6 +18,12 @@ public sealed class ApplicationTransaction : IApplicationTransaction
     Func<CancellationToken, Task<Result>> operation,
     CancellationToken cancellationToken = default)
     {
+        // The coordinated result command already owns the Serializable transaction.
+        if (_context.Database.CurrentTransaction is not null)
+            return _context.OwnsCoordinatedResultTransaction
+                ? await operation(cancellationToken)
+                : Result.Failure("An unrelated transaction already owns this context.");
+
         await using var transaction =
             await _context.Database.BeginTransactionAsync(
                 // Elo reads and updates two rating rows together. Serializable isolation prevents

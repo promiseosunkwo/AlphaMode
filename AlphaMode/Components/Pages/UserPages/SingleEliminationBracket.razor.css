@@ -385,3 +385,34 @@
             left: calc(100% + 3rem);
         }
 }
+.se-bracket-scroll:focus-visible {
+    outline: 2px solid var(--portal-accent, #ff6727);
+    outline-offset: -2px;
+}
+
+.se-round-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    font-size: .875rem;
+    margin-block: .75rem;
+}
+
+.se-round-filter select {
+    color: inherit;
+    background: var(--portal-panel, #101218);
+    border: 1px solid rgba(255, 255, 255, .2);
+    border-radius: .5rem;
+    padding: .4rem .55rem;
+}
+
+.se-round-filter select:focus-visible {
+    outline: 2px solid var(--portal-accent, #ff6727);
+    outline-offset: 2px;
+}
+
+.se-isolated-round .se-round-body {
+    min-height: 0;
+    gap: .5rem;
+}

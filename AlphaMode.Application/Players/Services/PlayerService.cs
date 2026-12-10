@@ -1,4 +1,5 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Tournaments.Services;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Players.DTOs;
 using AlphaMode.Application.Players.Interfaces;
@@ -14,12 +15,14 @@ public class PlayerService : IPlayerService
     private const int MaximumPageSize = 100;
 
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
 
     public PlayerService(
-        IApplicationDbContext context)
+        IApplicationDbContext context, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
     }
 
 
@@ -29,6 +32,9 @@ public class PlayerService : IPlayerService
 
     public async Task<Result<PagedResult<PlayerDto>>> GetPagedAsync(int page = 1, int pageSize = DefaultPageSize, string? search = null, bool? isActive = null, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PagedResult<PlayerDto>>.Failure("Access denied.");
+
         // ---------------------------------------------
         // Normalize pagination
         // ---------------------------------------------
@@ -203,6 +209,9 @@ public class PlayerService : IPlayerService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PlayerDetailsDto>.Failure("Access denied.");
+
         var player =
             await _context.Players
                 .AsNoTracking()
@@ -332,6 +341,9 @@ public class PlayerService : IPlayerService
         }
 
 
+        if (!await _actor.IsAdministratorAsync() && !await _actor.IsUserAsync(player.UserId))
+            return Result.Failure("Access denied.");
+
         var firstName = request.FirstName.Trim();
 
 
@@ -406,6 +418,9 @@ public class PlayerService : IPlayerService
 
     public async Task<Result> SuspendAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var player = await _context.Players.FirstOrDefaultAsync(player => player.Id == id, cancellationToken);
 
         if (player is null)
@@ -432,6 +447,9 @@ public class PlayerService : IPlayerService
 
     public async Task<Result> ActivateAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var player = await _context.Players.FirstOrDefaultAsync(player => player.Id == id, cancellationToken);
 
         if (player is null)

@@ -13,19 +13,24 @@ namespace AlphaMode.Application.Tournaments.Services;
 public class TournamentService : ITournamentService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
 
     private readonly QualificationOptions _qualification;
     private readonly ITournamentRegistrationLock _registrationLock;
 
-    public TournamentService(IApplicationDbContext context, QualificationOptions qualification, ITournamentRegistrationLock registrationLock)
+    public TournamentService(IApplicationDbContext context, QualificationOptions qualification, ITournamentRegistrationLock registrationLock, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
         _qualification = qualification;
         _registrationLock = registrationLock;
     }
 
     public async Task<Result<IReadOnlyList<TournamentDto>>> GetAllAsync(CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<TournamentDto>>.Failure("Access denied.");
+
         var items = await ProjectList(OrderNewest(VisibleTournaments())).ToListAsync(cancellationToken);
         return Result<IReadOnlyList<TournamentDto>>.Success(items);
     }
@@ -34,7 +39,7 @@ public class TournamentService : ITournamentService
         TournamentStatus? status = null, string? search = null, CancellationToken cancellationToken = default)
     {
         var query = VisibleTournaments();
-        if (publicOnly)
+        if (publicOnly || !await _actor.IsAdministratorAsync())
             query = query.Where(t => t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled);
 
         if (status.HasValue)
@@ -95,9 +100,10 @@ public class TournamentService : ITournamentService
 
     public async Task<Result<TournamentDto>> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        var admin = await _actor.IsAdministratorAsync();
         var tournament = await _context.Tournaments
             .AsNoTracking()
-            .Where(t => t.Id == id)
+            .Where(t => t.Id == id && (admin || (t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled)))
             .Select(t => new TournamentDto
             {
                 Id = t.Id,
@@ -149,7 +155,7 @@ public class TournamentService : ITournamentService
 
         var tournament = await _context.Tournaments
             .AsNoTracking()
-            .Where(t => t.Slug == slug && (_qualification.Enabled || t.EntryMode == TournamentEntryMode.DirectEntry))
+            .Where(t => t.Slug == slug && t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Cancelled && (_qualification.Enabled || t.EntryMode == TournamentEntryMode.DirectEntry))
             .Select(t => new TournamentDto
             {
                 Id = t.Id,
@@ -193,6 +199,9 @@ public class TournamentService : ITournamentService
 
     public async Task<Result<Guid>> CreateAsync(CreateTournamentRequest request, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<Guid>.Failure("Access denied.");
+
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result<Guid>.Failure("Tournament name is required.");
@@ -322,6 +331,9 @@ public class TournamentService : ITournamentService
 
     public async Task<Result> UpdateAsync(UpdateTournamentRequest request, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var qualifying = await _context.Tournaments.AnyAsync(t => t.Id == request.Id &&
             t.EntryMode == TournamentEntryMode.TournamentWithQualifiers, cancellationToken);
         return qualifying
@@ -432,6 +444,9 @@ public class TournamentService : ITournamentService
 
     public async Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result.Failure("Access denied.");
+
         var tournament = await _context.Tournaments
             .FirstOrDefaultAsync(
                 t => t.Id == id,

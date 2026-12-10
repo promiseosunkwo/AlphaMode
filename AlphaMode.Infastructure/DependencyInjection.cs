@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Infastructure.Persistence;
 using AlphaMode.Infrastructure.Persistence;
@@ -22,6 +22,7 @@ public static class DependencyInjection
         services.AddScoped<ITournamentRegistrationLock, SqlServerTournamentRegistrationLock>();
 
         services.AddScoped<IApplicationTransaction, ApplicationTransaction>();
+        services.AddScoped<IResultTransaction, SqlServerResultTransaction>();
 
         return services;
     }

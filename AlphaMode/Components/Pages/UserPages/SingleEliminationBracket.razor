@@ -18,7 +18,21 @@
     }
     else
     {
-        <div class="se-bracket-scroll">
+        @if (IsChampionship && Fixtures.Rounds.Count > 1)
+        {
+            <label class="se-round-filter">
+                Bracket round
+                <select @bind="selectedRound" aria-controls="@scrollRegionId">
+                    <option value="0">All published rounds</option>
+                    @foreach (var round in Fixtures.Rounds.OrderBy(round => round.RoundNumber))
+                    {
+                        <option value="@round.RoundNumber">@GetRoundName(round)</option>
+                    }
+                </select>
+            </label>
+        }
+        <div id="@scrollRegionId" class="se-bracket-scroll @(selectedRound != 0 ? "se-isolated-round" : null)"
+             role="region" aria-label="Bracket rounds, scroll horizontally to view more" tabindex="0">
 
             <div class="se-bracket">
 
@@ -182,9 +196,19 @@
     [Parameter, EditorRequired]
     public TournamentFixtureDto Fixtures { get; set; } = default!;
 
+    private readonly string scrollRegionId = $"bracket-{Guid.NewGuid():N}";
+    private int selectedRound;
+    private bool IsChampionship => Fixtures.EntryMode == TournamentEntryMode.TournamentWithQualifiers &&
+        Fixtures.Rounds.Any(r => r.Matches.Any(m => m.BracketNodeId.HasValue));
+
+    protected override void OnParametersSet()
+    {
+        if (selectedRound != 0 && (!IsChampionship || !Fixtures.Rounds.Any(r => r.RoundNumber == selectedRound)))
+            selectedRound = 0;
+    }
 
     private IEnumerable<FixtureRoundDto> OrderedRounds =>
-        Fixtures.Rounds.OrderBy(x => x.RoundNumber);
+        Fixtures.Rounds.Where(x => selectedRound == 0 || x.RoundNumber == selectedRound).OrderBy(x => x.RoundNumber);
 
 
     private static string GetRoundName(
@@ -281,6 +305,10 @@
     private static string GetStatusText(
         FixtureMatchDto match)
     {
+        if (match.UnderReview) return "Under review";
+        if (match.ResultType == MatchResultType.DoubleForfeit) return "Double default";
+        if (match.ResultType == MatchResultType.Walkover) return "Walkover";
+        if (match.BracketNodeId.HasValue && !match.IsBye && !match.MatchId.HasValue) return "Awaiting opponent";
         if (match.IsBye)
         {
             return "Bye";
@@ -343,6 +371,7 @@
     private static string GetMatchKey(
         FixtureMatchDto match)
     {
+        if (match.BracketNodeId.HasValue) return match.BracketNodeId.Value.ToString();
         if (match.MatchId.HasValue)
         {
             return match.MatchId.Value.ToString();

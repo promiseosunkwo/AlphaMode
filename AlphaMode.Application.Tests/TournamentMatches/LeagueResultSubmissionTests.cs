@@ -76,7 +76,7 @@ public sealed class LeagueResultSubmissionTests
     {
         var standings = new AlphaModeStandingService(db);
         return new TournamentMatchService(db, new MatchResultProcessor(db, standings),
-            new ApplicationTransaction(db), standings, new FootballRatingService(db));
+            new ApplicationTransaction(db), standings, new FootballRatingService(db), actor: TestActor.Admin);
     }
 
     private static SubmitMatchResultRequest Score(Guid matchId, int home, int away) =>

@@ -14,6 +14,7 @@ namespace AlphaMode.Application.Tournaments.Services;
 public interface IQualificationAdministrator
 {
     Task<string?> GetAdministratorIdAsync();
+    Task<string?> GetUserIdAsync() => Task.FromResult<string?>(null);
 }
 
 public sealed class QualificationCompetition(
@@ -54,7 +55,12 @@ public sealed class QualificationCompetition(
                 return Result.Success("Round already published.");
             if (await db.Matches.AnyAsync(m => m.QualificationStageId == stage.Id && m.QualificationDispute != null, ct))
                 return Result.Failure("Resolve open disputes before publishing.");
-            round.PublishedAtUtc = Now;
+            var publishedAt = Now;
+            if (publishedAt < stage.Tournament.StartDate)
+                return Result.Failure("Qualification rounds can only be published at or after the tournament start.");
+
+            round.PublishedAtUtc = publishedAt;
+            stage.Tournament.Status = TournamentStatus.Live;
             round.PublishedBy = actor;
             Audit("QualificationRoundPublished", round.Id, actor, new { round.Number });
             await db.SaveChangesAsync(ct);
@@ -417,7 +423,7 @@ public sealed class QualificationCompetition(
         {
             var stages = await db.TournamentStages.Include(s => s.Tournament)
                 .Where(s => s.TournamentId == tournamentId && s.Tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers &&
-                    (s.Tournament.Status == TournamentStatus.Upcoming || s.Tournament.Status == TournamentStatus.RegistrationOpen))
+                    (s.Tournament.Status == TournamentStatus.Upcoming || s.Tournament.Status == TournamentStatus.RegistrationOpen || s.Tournament.Status == TournamentStatus.Live))
                 .ToListAsync(token);
             var stage = stages.SingleOrDefault(s => s.Kind == TournamentStageKind.Qualification && s.RosterLockedAtUtc != null);
             var championship = stages.SingleOrDefault(s => s.Kind == TournamentStageKind.Championship);

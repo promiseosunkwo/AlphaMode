@@ -19,6 +19,35 @@ namespace AlphaMode.Application.Tests.Tournaments;
 public sealed class TournamentQualificationTests
 {
     [Fact]
+    public async Task QualifyingRegistration_UsesExactWindowWhenParentStatusHasNotSynchronised()
+    {
+        using var gate = new TestRegistrationLock();
+        var clock = new TestClock();
+        await using var db = CreateMemoryDatabase();
+        var game = TestData.Game();
+        var first = TestData.Player("Opening entrant");
+        var second = TestData.Player("Closing entrant");
+        db.AddRange(game, first, second);
+        await db.SaveChangesAsync();
+        var services = new Services(db, gate, clock);
+        var id = await services.CreateAsync(game.Id);
+        var tournament = await db.Tournaments.SingleAsync(t => t.Id == id);
+        tournament.Status = TournamentStatus.Upcoming;
+        await db.SaveChangesAsync();
+
+        clock.UtcNow = tournament.RegistrationOpenDate!.Value.AddTicks(-1);
+        Assert.False((await services.RegisterAsync(id, first.Id)).Succeeded);
+        clock.UtcNow = tournament.RegistrationOpenDate.Value;
+        Assert.True((await services.RegisterAsync(id, first.Id)).Succeeded);
+
+        tournament.Status = TournamentStatus.RegistrationOpen;
+        await db.SaveChangesAsync();
+        clock.UtcNow = tournament.RegistrationDeadline!.Value;
+        Assert.False((await services.RegisterAsync(id, second.Id)).Succeeded);
+        Assert.Equal(1, await db.TournamentRegistrations.CountAsync());
+    }
+
+    [Fact]
     public async Task UncappedTournament_LocksExactly920Of1000RegistrationsAndPagesTheResult()
     {
         using var gate = new TestRegistrationLock();
@@ -151,8 +180,8 @@ public sealed class TournamentQualificationTests
         Assert.True((await disabled.RegisterAsync(direct, players[1].Id)).Succeeded);
         Assert.False((await disabled.RegisterAsync(direct, players[2].Id)).Succeeded);
 
-        var fixtures = new TournamentFixtureService(db, new TournamentStandingsQueryService(db));
-        var lifecycle = new TournamentLifecycleService(db, new TournamentReadinessService(db), new(true), gate);
+        var fixtures = new TournamentFixtureService(db, new TournamentStandingsQueryService(db), actor: TestActor.Admin);
+        var lifecycle = new TournamentLifecycleService(db, new TournamentReadinessService(db), new(true), gate, TestActor.Admin);
         Assert.False((await fixtures.GenerateAsync(staged)).Succeeded);
         Assert.False((await fixtures.PreviewAsync(staged)).Succeeded);
         Assert.False((await lifecycle.StartAsync(staged)).Succeeded);
@@ -226,10 +255,10 @@ public sealed class TournamentQualificationTests
         {
             this.clock = clock;
             var options = new QualificationOptions(enabled);
-            Rosters = new QualificationRosterService(db, gate, options, clock);
-            Registration = new TournamentPlayerRegistrationService(db, gate, Rosters, options, clock);
-            Admin = new TournamentRegistrationsService(db, Registration, Rosters, options);
-            Tournaments = new TournamentService(db, options, gate);
+            Rosters = new QualificationRosterService(db, gate, options, clock, TestActor.Admin);
+            Registration = new TournamentPlayerRegistrationService(db, gate, Rosters, options, clock, TestActor.Admin);
+            Admin = new TournamentRegistrationsService(db, Registration, Rosters, options, TestActor.Admin);
+            Tournaments = new TournamentService(db, options, gate, TestActor.Admin);
         }
 
         public CreateTournamentRequest Request(Guid gameId) => new()

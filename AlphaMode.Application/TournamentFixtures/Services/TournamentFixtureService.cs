@@ -13,14 +13,16 @@ namespace AlphaMode.Application.TournamentFixtures.Services;
 public class TournamentFixtureService : ITournamentFixtureService
 {
     private readonly IApplicationDbContext _context;
+    private readonly IQualificationAdministrator? _actor;
     private readonly ITournamentStandingsQueryService _leaguestandingUpdater;
 
     private readonly bool _qualifiersEnabled;
 
     public TournamentFixtureService(IApplicationDbContext context, ITournamentStandingsQueryService leaguestandingUpdater,
-        QualificationOptions? qualification = null)
+        QualificationOptions? qualification = null, IQualificationAdministrator? actor = null)
     {
         _context = context;
+        _actor = actor;
         _leaguestandingUpdater = leaguestandingUpdater;
         _qualifiersEnabled = qualification?.Enabled == true;
     }
@@ -40,6 +42,7 @@ public class TournamentFixtureService : ITournamentFixtureService
     private async Task<Result<TournamentFixtureDto>> ReadFixturesAsync(Guid tournamentId, int? page, int pageSize,
         int? round, bool publicOnly, CancellationToken cancellationToken)
     {
+        publicOnly = publicOnly || !await _actor.IsAdministratorAsync();
         if (tournamentId == Guid.Empty)
         {
             return Result<TournamentFixtureDto>.Failure("Tournament is required.");
@@ -71,7 +74,7 @@ public class TournamentFixtureService : ITournamentFixtureService
                     x => x.TournamentId == tournamentId && x.Status == TournamentRegistrationStatus.CheckedIn, cancellationToken);
 
         var tournamentMatches = _context.Matches.AsNoTracking().Where(x => x.TournamentId == tournamentId &&
-            (x.QualificationRoundId == null || (_qualifiersEnabled && x.QualificationRound!.PublishedAtUtc != null)) &&
+            x.ChampionshipStageId == null && (x.QualificationRoundId == null || (_qualifiersEnabled && x.QualificationRound!.PublishedAtUtc != null)) &&
             (!publicOnly || (x.Tournament!.Status != TournamentStatus.Draft && x.Tournament.Status != TournamentStatus.Cancelled)));
         var roundKeys = await tournamentMatches.Select(x => new { x.RoundNumber, x.MatchWeek }).Distinct()
             .ToListAsync(cancellationToken);
@@ -168,6 +171,9 @@ public class TournamentFixtureService : ITournamentFixtureService
 
     public async Task<Result<TournamentFixtureDto>> PreviewAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<TournamentFixtureDto>.Failure("Access denied.");
+
         if (tournamentId == Guid.Empty)
         {
             return Result<TournamentFixtureDto>.Failure("Tournament is required.");
@@ -281,6 +287,9 @@ public class TournamentFixtureService : ITournamentFixtureService
 
     public async Task<Result<FixtureGenerationResultDto>>GenerateAsync(Guid tournamentId, CancellationToken cancellationToken = default)
     {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<FixtureGenerationResultDto>.Failure("Access denied.");
+
         if (tournamentId == Guid.Empty)
         {
             return Result<FixtureGenerationResultDto>.Failure("Tournament is required.");
@@ -941,7 +950,7 @@ public class TournamentFixtureService : ITournamentFixtureService
     }
 
 
-    private static List<int>
+    internal static List<int>
         GenerateSeedOrder(
             int bracketSize)
     {
