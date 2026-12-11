@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Models;
+using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Payments.DTOs;
 using AlphaMode.Application.Payments.Requests;
 using AlphaMode.Domain.Enums;
@@ -7,6 +7,7 @@ namespace AlphaMode.Application.Payments.Interfaces;
 
 public interface IPaymentService
 {
+    Task<Result<PagedResult<PlayerPaymentDto>>> GetPlayerPaymentPageAsync(string userId, int page, int size, CancellationToken cancellationToken = default);
     Task<Result<PagedResult<PaymentDto>>> GetPagedAsync(
         int page = 1,
         int pageSize = 25,

@@ -82,11 +82,98 @@ async function verify() {
         await waitPath('/login');
         assert.equal(await contains('Draft tournaments'), false);
         await signIn(player);
+        if (process.env.ALPHAMODE_PLAYER_PORTAL_BROWSER === 'true') {
+            const pager = '.portal-pagination';
+            const range = (from, to, total, path) => until(() => contains(`Showing ${from}–${to} of ${total} records`),
+                'The page range did not update on ' + path + ' to ' + from + '–' + to + ' of ' + total);
+            const click = label => evaluate(`Array.from(document.querySelectorAll('button')).find(button =>
+                button.textContent.trim() === ${JSON.stringify(label)})?.click()`);
+            const size = value => evaluate(`(() => {
+                const select = document.querySelector('${pager} select');
+                select.value = ${JSON.stringify(value)};
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            })()`);
+            for (const route of ['tournaments', 'my-tournaments', 'ranking', 'payments', 'notifications', '../tournaments']) {
+                const path = route === '../tournaments' ? '/tournaments' : '/dashboard/' + route;
+                const total = route === 'notifications' ? 106 : ['ranking', 'payments'].includes(route) ? 56 : 57;
+                await navigate(path);
+                await waitPath(path);
+                await range(1, 10, total, path);
+                await until(() => evaluate("Array.from(document.querySelectorAll('.portal-pagination button')).some(button => button.textContent === 'Next' && !button.disabled)"),
+                    'The pager did not become interactive on ' + path);
+                if (route === 'tournaments') {
+                    await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+                    await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+                    await evaluate("Array.from(document.querySelectorAll('.portal-pagination button')).find(button => button.textContent === 'Next').focus()");
+                    assert.equal(await evaluate("document.activeElement.matches('.portal-pagination button:focus-visible')"), true);
+                    await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' });
+                    await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+                } else {
+                    await click('Next');
+                }
+                await range(11, 20, total, path);
+                if (route === 'ranking')
+                    assert.equal(await evaluate("document.querySelector('.ranking-table-row > strong').textContent.trim()"), '#11');
+                await size('25');
+                await range(1, 25, total, path);
+                await size('50');
+                await range(1, 50, total, path);
+                await click('Next');
+                await range(51, Math.min(100, total), total, path);
+                for (const width of [1440, 1024, 768, 390]) {
+                    await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                    await delay(70);
+                    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, path + ' overflows at ' + width);
+                }
+                if (route === 'tournaments') {
+                    await evaluate(`(() => {
+                        const search = document.querySelector('[aria-label="Search tournament names"]');
+                        search.value = 'Portal Action Cup';
+                        search.dispatchEvent(new Event('input', { bubbles: true }));
+                    })()`);
+                    await range(1, 1, 1, path);
+                    await click('Register now');
+                    await until(() => evaluate("location.pathname.startsWith('/dashboard/my-tournaments/')"), 'Registration did not open the joined tournament');
+                }
+                if (route === 'my-tournaments') {
+                    await click('Previous');
+                    await range(1, 50, total, path);
+                    await click('Check in');
+                    await until(() => contains('Checked in ✓'), 'Check-in did not refresh the tournament card');
+                }
+                if (route === 'payments') {
+                    assert.equal(await contains('private-provider-reference'), false);
+                    assert.equal(await contains('OTHER-PRIVATE'), false);
+                    await click('Previous');
+                    await range(1, 50, total, path);
+                    await click('Continue');
+                    await until(() => evaluate("location.pathname.startsWith('/dashboard/checkout/')"), 'Continue did not open checkout');
+                }
+                if (route === 'notifications') {
+                    await evaluate("Array.from(document.querySelectorAll('.portal-filter-row button')).find(button => button.textContent.trim().startsWith('Unread')).click()");
+                    await range(1, 50, 53, path);
+                    await click('Next');
+                    await range(51, 53, 53, path);
+                    await evaluate("document.querySelector('[aria-label=\"Mark notification as read\"]').click()");
+                    await range(51, 52, 52, path);
+                    await until(() => evaluate("document.querySelector('.notification-button span')?.textContent === '52'"), 'The inbox badge did not refresh');
+                    await click('Read');
+                    await range(1, 50, 54, path);
+                }
+            }
+            console.log('Authenticated Player Portal pagination passed at 1440, 1024, 768, and 390 pixels.');
+        }
         await navigate('/admin/dashboard');
         await waitPath('/Account/AccessDenied');
         assert.equal(await contains('Draft tournaments'), false);
         await cdp.call('Network.clearBrowserCookies');
         await signIn(admin, process.env.ALPHAMODE_BROWSER_TEST_ADMIN_PASSWORD ?? password);
+        if (process.env.ALPHAMODE_PLAYER_PORTAL_BROWSER === 'true') {
+            await navigate('/dashboard/payments');
+            await waitPath('/dashboard/payments');
+            await until(() => contains('No payments yet'), 'Admin portal payment history did not show its own empty history');
+            assert.equal(await contains('PORTAL-00'), false);
+        }
         await navigate('/admin/dashboard');
         await waitPath('/admin/dashboard');
         await until(() => contains('Draft tournaments'), 'Admin dashboard data did not load in the interactive circuit');
@@ -162,6 +249,81 @@ async function verify() {
                     }
                 }
             }
+        }
+        if (process.env.ALPHAMODE_ADMIN_PAGING_BROWSER === 'true') {
+            const pager = '.adm-pagination';
+            const click = label => evaluate(`Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === ${JSON.stringify(label)})?.click()`);
+            const change = (selector, value) => evaluate(`(() => {
+                const control = document.querySelector(${JSON.stringify(selector)});
+                control.value = ${JSON.stringify(value)};
+                control.dispatchEvent(new Event('change', { bubbles: true }));
+            })()`);
+            const range = (text) => until(() => evaluate(`document.querySelector('${pager}')?.textContent.includes(${JSON.stringify(text)})`),
+                'Page range did not update to ' + text + ' on ' + activeRoute);
+            let activeRoute;
+            async function verifyWidths(label) {
+                for (const width of [1440, 1024, 768, 390]) {
+                    await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+                    await delay(80);
+                    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, label + ' overflows at ' + width);
+                }
+            }
+            const pages = [
+                ['tournaments', 56], ['games', 56], ['prize-pools', 52], ['notifications', 56], ['reports', 56]
+            ];
+            for (const [route, total] of pages) {
+                const path = '/admin/' + route;
+                activeRoute = path;
+                await navigate(path);
+                await waitPath(path);
+                await range('Showing 1–10 of ' + total);
+                assert.equal(await evaluate(`document.querySelector('${pager} button').disabled`), true);
+                await until(() => evaluate(`getComputedStyle(document.querySelector('.adm-panel')).backgroundColor === 'rgb(255, 255, 255)'`),
+                    path + ' did not use the white Admin surface');
+                await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+                await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+                await evaluate(`Array.from(document.querySelectorAll('${pager} button')).at(-1).focus()`);
+                assert.equal(await evaluate("document.activeElement.matches('.adm-pagination button:focus-visible')"), true,
+                    path + ' did not show a visible keyboard focus indicator');
+                await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' });
+                await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+                await range('Showing 11–20 of ' + total);
+                await change(pager + ' select', '25');
+                await range('Showing 1–25 of ' + total);
+                await click('Next');
+                await range('Showing 26–50 of ' + total);
+                await change(pager + ' select', '50');
+                await range('Showing 1–50 of ' + total);
+                await click('Next');
+                await range('Showing 51–' + total + ' of ' + total);
+                assert.equal(await evaluate(`Array.from(document.querySelectorAll('${pager} button')).at(-1).disabled`), true);
+                await verifyWidths(path);
+                if (route === 'notifications') {
+                    await change('[aria-label="Broadcast read status"]', 'Unread');
+                    await range('Showing 1–3 of 3');
+                    await change('[aria-label="Broadcast read status"]', 'Read');
+                    await range('Showing 1–50 of 53');
+                } else if (route === 'games') {
+                    await change('[aria-label="Game status"]', 'false');
+                    await range('Showing 1–26 of 26');
+                } else if (route === 'reports') {
+                    await click('Previous');
+                    await range('Showing 1–50 of 56');
+                    await click('View details');
+                    await until(() => contains('QualificationRoundPublished'), 'Audit details did not render');
+                    await until(() => evaluate("document.querySelector('[role=dialog]')?.textContent.includes('audit-actor')"), 'Recorded audit actor did not render');
+                    assert.equal(await contains('private-test-value'), false);
+                    await evaluate("document.querySelector('[role=dialog] [aria-label=Close]').click()");
+                    await click('Operational Reports');
+                    await until(() => contains('Game participation'), 'Operational report did not render');
+                    assert.equal(await contains('Prize-pool summary'), true);
+                    await verifyWidths('Operational Reports');
+                    await click('Security and Exceptions');
+                    await until(() => contains('Security and exception history unavailable'), 'Security empty state did not render');
+                    await verifyWidths('Security and Exceptions');
+                }
+            }
+            console.log('Authenticated Admin pagination and Reports passed at 1440, 1024, 768, and 390 pixels.');
         }
         if (tournaments.length) console.log('Admin tournament workspaces passed four viewport widths.');
         console.log('Anonymous challenged, Player denied, Admin interactive dashboard data rendered.');

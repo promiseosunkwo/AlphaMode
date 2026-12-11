@@ -16,7 +16,7 @@ using static AlphaMode.Application.Tests.Tournaments.TournamentQualificationSqlS
 
 namespace AlphaMode.Application.Tests.Tournaments;
 
-public sealed class AdminRoutesHttpTests
+public sealed partial class AdminRoutesHttpTests
 {
     private const string Password = "TemporaryVerification9";
 
@@ -149,7 +149,7 @@ public sealed class AdminRoutesHttpTests
     }
 
     private static async Task VerifyInteractiveDashboardAsync(string browser, string appDirectory, Uri address,
-        string player, string admin, Guid[] tournaments)
+        string player, string admin, Guid[] tournaments, bool verifyPaging = false, bool verifyPlayerPortal = false)
     {
         var command = new ProcessStartInfo("node") { WorkingDirectory = appDirectory, UseShellExecute = false };
         command.ArgumentList.Add("--experimental-websocket");
@@ -160,6 +160,8 @@ public sealed class AdminRoutesHttpTests
         command.ArgumentList.Add(admin);
         foreach (var tournament in tournaments) command.ArgumentList.Add(tournament.ToString());
         command.Environment["ALPHAMODE_BROWSER_TEST_PASSWORD"] = Password;
+        if (verifyPaging) command.Environment["ALPHAMODE_ADMIN_PAGING_BROWSER"] = "true";
+        if (verifyPlayerPortal) command.Environment["ALPHAMODE_PLAYER_PORTAL_BROWSER"] = "true";
         using var browserTest = Process.Start(command)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
         try

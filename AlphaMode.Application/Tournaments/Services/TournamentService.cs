@@ -26,6 +26,37 @@ public class TournamentService : ITournamentService
         _registrationLock = registrationLock;
     }
 
+    public async Task<Result<IReadOnlyList<AdminLookupOption>>> GetAdminOptionsAsync(bool includeHidden = false, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<AdminLookupOption>>.Failure("Access denied.");
+
+        var query = includeHidden ? _context.Tournaments.AsNoTracking() : VisibleTournaments();
+        var options = await query.OrderBy(x => x.Name).ThenBy(x => x.Id)
+            .Select(x => new AdminLookupOption(x.Id, x.Name)).ToListAsync(cancellationToken);
+        return Result<IReadOnlyList<AdminLookupOption>>.Success(options);
+    }
+
+    public async Task<Result<PagedResult<TournamentDto>>> GetAdminPageAsync(AdminPageRequest request, TournamentStatus? status, Guid? gameId, TournamentFormat? format, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PagedResult<TournamentDto>>.Failure("Access denied.");
+        var query = VisibleTournaments();
+        var term = request.Term;
+        if (term.Length > 0) query = query.Where(x => x.Name.ToUpper().Contains(term) || x.Game.Name.ToUpper().Contains(term));
+        if (status.HasValue) query = query.Where(x => x.Status == status);
+        if (gameId.HasValue) query = query.Where(x => x.GameId == gameId);
+        if (format.HasValue) query = query.Where(x => x.Format == format);
+        var ordered = request.Sort switch
+        {
+            AdminListSort.DateAscending => query.OrderBy(x => x.StartDate).ThenBy(x => x.Id),
+            AdminListSort.DateDescending => query.OrderByDescending(x => x.StartDate).ThenByDescending(x => x.Id),
+            _ => OrderNewest(query)
+        };
+        var rows = ProjectList(ordered);
+        return Result<PagedResult<TournamentDto>>.Success(await AdminPaging.ReadAsync(rows, request.Page, request.Size, cancellationToken));
+    }
+
     public async Task<Result<IReadOnlyList<TournamentDto>>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         if (!await _actor.IsAdministratorAsync())

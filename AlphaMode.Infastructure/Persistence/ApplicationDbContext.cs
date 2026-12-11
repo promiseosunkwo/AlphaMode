@@ -48,6 +48,18 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
 
     public DbSet<Notification> Notifications => Set<Notification>();
 
+    // Match the original ordinal grouping, including case and trailing spaces under SQL Server collation.
+    public IQueryable<AlphaMode.Application.Notifications.DTOs.BroadcastNotificationRow> BroadcastNotificationRows() =>
+        Notifications.AsNoTracking().Select(x => new AlphaMode.Application.Notifications.DTOs.BroadcastNotificationRow
+        {
+            Title = EF.Functions.Collate(x.Title, "Latin1_General_100_BIN2"),
+            Message = EF.Functions.Collate(x.Message, "Latin1_General_100_BIN2"),
+            TitleLength = EF.Functions.DataLength(x.Title) ?? 0,
+            MessageLength = EF.Functions.DataLength(x.Message) ?? 0,
+            CreatedDate = x.CreatedDate,
+            IsRead = x.IsRead
+        });
+
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     public DbSet<PrizeDistribution> PrizeDistributions => Set<PrizeDistribution>();

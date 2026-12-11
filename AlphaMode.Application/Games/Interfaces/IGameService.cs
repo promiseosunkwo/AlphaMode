@@ -1,10 +1,12 @@
-﻿using AlphaMode.Application.Common.Models;
+using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Games.DTOs;
 
 namespace AlphaMode.Application.Games.Interfaces;
 
 public interface IGameService
 {
+    Task<Result<IReadOnlyList<AdminLookupOption>>> GetAdminOptionsAsync(CancellationToken cancellationToken = default);
+    Task<Result<PagedResult<GameDto>>> GetAdminPageAsync(AdminPageRequest request, bool? active, CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<GameDto>>> GetAllAsync(
         CancellationToken cancellationToken = default);
 

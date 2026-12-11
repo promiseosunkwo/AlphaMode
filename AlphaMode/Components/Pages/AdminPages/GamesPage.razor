@@ -1,6 +1,8 @@
 @page "/admin/games"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 @rendermode InteractiveServer
+@implements IDisposable
+@using AlphaMode.Application.Common.Models
 @inject IServiceScopeFactory ReadScopeFactory
 
 @using Microsoft.AspNetCore.Components.Forms
@@ -38,7 +40,7 @@
 
 <section class="adm-panel">
 
-    <div class="adm-toolbar">
+    <div class="adm-toolbar adm-list-filters">
 
         <label class="adm-search">
 
@@ -46,12 +48,19 @@
 
             <input placeholder="Search catalogue…"
                    @bind="query"
-                   @bind:event="oninput" />
+                   @bind:event="oninput" @bind:after="SearchAsync" maxlength="150" aria-label="Search games" />
 
         </label>
 
+        <select aria-label="Game status" @bind="activeFilter" @bind:after="FilterAsync">
+            <option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option>
+        </select>
+        <select aria-label="Sort games" @bind="sort" @bind:after="FilterAsync">
+            <option value="Default">Name A–Z</option><option value="NameDescending">Name Z–A</option>
+            <option value="DateDescending">Newest added</option><option value="DateAscending">Oldest added</option>
+        </select>
         <span class="adm-result-count">
-            @FilteredGames.Count() titles
+            @gamePage.TotalCount titles
         </span>
 
     </div>
@@ -66,11 +75,11 @@
     {
         <PortalSkeleton Label="Loading games" Variant="card" Rows="4" CssClass="adm-card-grid" />
     }
-    else if (hasLoadedResults && !FilteredGames.Any())
+    else if (hasLoadedResults && gamePage.TotalCount == 0)
     {
         <div class="adm-empty-state">
 
-            @if (string.IsNullOrWhiteSpace(query))
+            @if (string.IsNullOrWhiteSpace(query) && !active.HasValue)
             {
                 <p>No games have been added yet.</p>
             }
@@ -85,7 +94,7 @@
     {
         <div class="adm-card-grid loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
-            @foreach (var game in FilteredGames)
+            @foreach (var game in gamePage.Items)
             {
                 <article class="adm-game-card"
                          @key="game.Id">
@@ -174,6 +183,11 @@
         </div>
     }
 
+    @if (hasLoadedResults)
+    {
+        <Pagination IsAdmin="true" CurrentPage="gamePage.Page" CurrentPageChanged="ChangePageAsync"
+                    PageSize="pageSize" PageSizeChanged="ChangeSizeAsync" TotalItems="gamePage.TotalCount" IsBusy="isLoading" />
+    }
 </section>
 
 
@@ -337,7 +351,24 @@
     // DATA
     // =======================================================
 
-    private IReadOnlyList<GameDto> games = [];
+    private PagedResult<GameDto> gamePage = new();
+    private int page = 1;
+    private int pageSize = AdminPaging.DefaultPageSize;
+    private readonly AdminRead requests = new();
+
+    public void Dispose() => requests.Dispose();
+
+    private Task ChangePageAsync(int value) { page = value; return LoadGamesAsync(); }
+    private Task ChangeSizeAsync(int value) { pageSize = value; return FilterAsync(); }
+    private Task FilterAsync() { page = 1; return LoadGamesAsync(); }
+    private Task SearchAsync()
+    {
+        page = 1;
+        return ReadGamesAsync(debounce: true);
+    }
+    private string activeFilter = string.Empty;
+    private bool? active => bool.TryParse(activeFilter, out var value) ? value : null;
+    private AdminListSort sort;
 
 
     // =======================================================
@@ -398,26 +429,7 @@
     // FILTERING
     // =======================================================
 
-    private IEnumerable<GameDto> FilteredGames =>
-        games.Where(game =>
-            string.IsNullOrWhiteSpace(query)
-            ||
-            game.Name.Contains(
-                query,
-                StringComparison.OrdinalIgnoreCase)
-            ||
-            game.Platform.Contains(
-                query,
-                StringComparison.OrdinalIgnoreCase)
-            ||
-            game.Version.Contains(
-                query,
-                StringComparison.OrdinalIgnoreCase));
 
-
-    // =======================================================
-    // INITIALIZATION
-    // =======================================================
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -432,50 +444,41 @@
     // LOAD
     // =======================================================
 
-    private async Task LoadGamesAsync()
+    private Task LoadGamesAsync() => ReadGamesAsync();
+
+    private async Task ReadGamesAsync(bool debounce = false)
     {
+        var token = requests.Begin();
         isLoading = true;
         loadError = null;
-
         try
         {
+            if (debounce) await Task.Delay(300, token);
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<IGameService>();
-            var result =
-                await reader.GetAllAsync();
-
-
-            if (!result.Succeeded)
+            var result = await reader.GetAdminPageAsync(new AdminPageRequest(page, pageSize, query, sort), active, token);
+            token.ThrowIfCancellationRequested();
+            if (result.Succeeded && result.Value is { } value)
             {
-
-                loadError = "Unable to load games.";
-
-                return;
+                gamePage = value;
+                page = value.Page;
+                hasLoadedResults = true;
             }
-
-
-            hasLoadedResults = true;
-            games =
-                result.Value ?? [];
+            else
+            {
+                loadError = "Unable to load games.";
+            }
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
         {
-
-            Console.WriteLine(
-                $"Error loading games: {ex}");
-
-            loadError = "Unable to load games.";
+            if (!token.IsCancellationRequested) loadError = "Unable to load games.";
         }
         finally
         {
-            isLoading = false;
+            if (!token.IsCancellationRequested) isLoading = false;
         }
     }
-
-
-    // =======================================================
-    // OPEN CREATE
-    // =======================================================
 
     private void OpenCreateModal()
     {

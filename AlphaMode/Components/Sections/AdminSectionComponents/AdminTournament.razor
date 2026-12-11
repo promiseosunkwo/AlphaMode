@@ -1,4 +1,5 @@
 @rendermode InteractiveServer
+@implements IDisposable
 @inject IServiceScopeFactory ReadScopeFactory
 
 @using AlphaMode.Application.Common.Models
@@ -46,7 +47,7 @@
 
 <section class="adm-panel">
 
-    <div class="adm-toolbar">
+    <div class="adm-toolbar adm-list-filters">
 
         <label class="adm-search">
 
@@ -54,12 +55,12 @@
 
             <input placeholder="Search tournaments…"
                    @bind="query"
-                   @bind:event="oninput" @bind:after="FilterTournamentsAsync" />
+                   @bind:event="oninput" @bind:after="SearchTournamentsAsync" maxlength="150" aria-label="Search tournaments" />
 
         </label>
 
 
-        <select @bind="statusFilter" @bind:after="FilterTournamentsAsync">
+        <select aria-label="Tournament status" @bind="statusFilter" @bind:after="FilterTournamentsAsync">
 
             <option value="All">
                 All statuses
@@ -75,6 +76,25 @@
         </select>
 
 
+        <select aria-label="Game" @bind="gameFilter" @bind:after="FilterTournamentsAsync">
+            <option value="">All games</option>
+            @foreach (var game in filterGames)
+            {
+                <option value="@game.Id">@game.Name</option>
+            }
+        </select>
+        <select aria-label="Format" @bind="formatFilter" @bind:after="FilterTournamentsAsync">
+            <option value="">All formats</option>
+            @foreach (var format in Enum.GetValues<TournamentFormat>())
+            {
+                <option value="@format">@format</option>
+            }
+        </select>
+        <select aria-label="Sort tournaments" @bind="sort" @bind:after="FilterTournamentsAsync">
+            <option value="Default">Newest created</option>
+            <option value="DateAscending">Earliest start</option>
+            <option value="DateDescending">Latest start</option>
+        </select>
         <span class="adm-result-count">@tournaments.TotalCount results</span>
 
     </div>
@@ -94,7 +114,7 @@
         <div class="adm-empty-state">
 
             @if (string.IsNullOrWhiteSpace(query)
-                 && statusFilter == "All")
+                 && statusFilter == "All" && !gameFilter.HasValue && !formatFilter.HasValue)
             {
                 <p>No tournaments have been created yet.</p>
             }
@@ -289,8 +309,11 @@
             </table>
 
         </div>
-        <Pagination CurrentPage="tournaments.Page" CurrentPageChanged="ChangeTournamentPageAsync"
-                    PageSize="TournamentPageSize" TotalItems="tournaments.TotalCount" IsBusy="isLoading"
+    }
+    @if (hasLoadedResults)
+    {
+        <Pagination IsAdmin="true" CurrentPage="tournaments.Page" CurrentPageChanged="ChangeTournamentPageAsync"
+                    PageSize="tournamentPageSize" PageSizeChanged="ChangeTournamentSizeAsync" TotalItems="tournaments.TotalCount" IsBusy="isLoading"
                     AriaLabel="Admin tournament pages" />
     }
 
@@ -604,8 +627,14 @@
     // DATA
     // =======================================================
 
-    private const int TournamentPageSize = 20;
-    private readonly ReadVersion tournamentReads = new();
+    private int tournamentPageSize = AdminPaging.DefaultPageSize;
+    private Guid? gameFilter;
+    private TournamentFormat? formatFilter;
+    private AdminListSort sort;
+    private IReadOnlyList<AdminLookupOption> filterGames = [];
+    private bool hasFilterGames;
+    public void Dispose() => tournamentReads.Dispose();
+    private readonly AdminRead tournamentReads = new();
     private PagedResult<TournamentDto> tournaments = new();
     private int tournamentPage = 1;
 
@@ -706,24 +735,38 @@
         return ReadTournamentsAsync();
     }
 
+    private Task SearchTournamentsAsync()
+    {
+        tournamentPage = 1;
+        return ReadTournamentsAsync(debounce: true);
+    }
+
+    private Task ChangeTournamentSizeAsync(int size)
+    {
+        tournamentPageSize = size;
+        return FilterTournamentsAsync();
+    }
+
     private Task ChangeTournamentPageAsync(int page)
     {
         tournamentPage = page;
         return ReadTournamentsAsync();
     }
 
-    private async Task ReadTournamentsAsync(bool loadGames = false)
+    private async Task ReadTournamentsAsync(bool loadGames = false, bool debounce = false)
     {
-        var request = tournamentReads.Begin();
+        var token = tournamentReads.Begin();
         isLoading = true;
         loadError = null;
         try
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
+            if (debounce) await Task.Delay(300, token);
             var reader = scope.ServiceProvider.GetRequiredService<ITournamentService>();
             TournamentStatus? status = Enum.TryParse<TournamentStatus>(statusFilter, out var selected) ? selected : null;
-            var result = await reader.GetPageAsync(tournamentPage, TournamentPageSize, publicOnly: false, status: status, search: query);
-            if (tournamentReads.IsCurrent(request))
+            var result = await reader.GetAdminPageAsync(new(tournamentPage, tournamentPageSize, query, sort),
+                status, gameFilter, formatFilter, token);
+            if (!token.IsCancellationRequested)
             {
                 if (result.Succeeded && result.Value is not null)
                 {
@@ -737,24 +780,32 @@
                 }
             }
 
-            if (loadGames)
+            if (!token.IsCancellationRequested && (loadGames || !hasFilterGames))
             {
-                var games = await scope.ServiceProvider.GetRequiredService<IGameService>().GetActiveAsync();
-                if (games.Succeeded)
+                var gameReader = scope.ServiceProvider.GetRequiredService<IGameService>();
+                var games = await gameReader.GetActiveAsync(token);
+                var options = await gameReader.GetAdminOptionsAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (games.Succeeded && options.Succeeded)
+                {
                     activeGames = games.Value ?? [];
-                else if (tournamentReads.IsCurrent(request))
-                    loadError ??= "Unable to load active games.";
+                    filterGames = options.Value ?? [];
+                    hasFilterGames = true;
+                }
+                else
+                    loadError ??= "Unable to load game options.";
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Unable to load admin tournaments");
-            if (tournamentReads.IsCurrent(request))
+            if (!token.IsCancellationRequested)
                 loadError = "Unable to load tournaments.";
         }
         finally
         {
-            if (tournamentReads.IsCurrent(request))
+            if (!token.IsCancellationRequested)
                 isLoading = false;
         }
     }

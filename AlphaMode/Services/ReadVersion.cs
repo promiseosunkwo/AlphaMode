@@ -4,6 +4,10 @@ namespace AlphaMode.Services;
 internal sealed class ReadVersion
 {
     private int version;
+    private AdminRead? cancelable;
+
+    public CancellationToken BeginCancelable() => (cancelable ??= new AdminRead()).Begin();
+    public void Cancel() => cancelable?.Dispose();
 
     public int Begin() => ++version;
 

@@ -1,0 +1,40 @@
+.report-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-bottom: 1rem;
+}
+
+.report-filters { flex-wrap: wrap; }
+
+.report-filters label {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    min-width: 0;
+}
+
+.report-filters input,
+.report-filters select {
+    width: 100%;
+    max-width: 100%;
+    min-height: 2.5rem;
+    border: 1px solid #d7dde7;
+    border-radius: .5rem;
+    padding: .25rem .5rem;
+    color: #344054;
+    background: white;
+}
+
+.report-stats,
+.adm-panel > h2,
+.adm-panel > p { margin: 1rem; }
+
+.audit-detail {
+    display: grid;
+    grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+    gap: .5rem 1rem;
+}
+
+.audit-detail dt { font-weight: 600; }
+.audit-detail dd { margin: 0; overflow-wrap: anywhere; }

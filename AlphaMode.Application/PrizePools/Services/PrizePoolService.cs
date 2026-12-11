@@ -14,18 +14,62 @@ public class PrizePoolService : IPrizePoolService
 {
     private readonly IApplicationDbContext _context;
     private readonly IQualificationAdministrator? _actor;
+    private readonly QualificationOptions _qualification;
 
     public PrizePoolService(
-        IApplicationDbContext context, IQualificationAdministrator? actor = null)
+        IApplicationDbContext context, IQualificationAdministrator? actor = null, QualificationOptions? qualification = null)
     {
         _context = context;
         _actor = actor;
+        _qualification = qualification ?? new QualificationOptions(false);
     }
 
 
     // =====================================================
     // GET ALL
     // =====================================================
+
+    public async Task<Result<IReadOnlyList<PrizePoolTournamentOption>>> GetTournamentOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<PrizePoolTournamentOption>>.Failure("Access denied.");
+
+        var qualifiersEnabled = _qualification.Enabled;
+        var options = await _context.Tournaments.AsNoTracking()
+            .OrderBy(x => x.Name).ThenBy(x => x.Id)
+            .Select(x => new PrizePoolTournamentOption(x.Id, x.Name, x.GameId, x.Game.Name,
+                _context.PrizePools.Any(pool => pool.TournamentId == x.Id),
+                qualifiersEnabled || x.EntryMode == TournamentEntryMode.DirectEntry))
+            .ToListAsync(cancellationToken);
+        return Result<IReadOnlyList<PrizePoolTournamentOption>>.Success(options);
+    }
+
+    public async Task<Result<PagedResult<PrizePoolDto>>> GetAdminPageAsync(AdminPageRequest request, Guid? tournamentId, Guid? gameId, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PagedResult<PrizePoolDto>>.Failure("Access denied.");
+        var query = _context.PrizePools.AsNoTracking();
+        var term = request.Term;
+        if (term.Length > 0) query = query.Where(x => x.Tournament.Name.ToUpper().Contains(term) || x.Currency.ToUpper().Contains(term));
+        if (tournamentId.HasValue) query = query.Where(x => x.TournamentId == tournamentId);
+        if (gameId.HasValue) query = query.Where(x => x.Tournament.GameId == gameId);
+        var ordered = request.Sort switch
+        {
+            AdminListSort.AmountAscending => query.OrderBy(x => x.Currency).ThenBy(x => x.TotalPrize).ThenBy(x => x.Id),
+            AdminListSort.AmountDescending => query.OrderBy(x => x.Currency).ThenByDescending(x => x.TotalPrize).ThenBy(x => x.Id),
+            AdminListSort.DateAscending => query.OrderBy(x => x.CreatedDate).ThenBy(x => x.Id),
+            _ => query.OrderByDescending(x => x.CreatedDate).ThenByDescending(x => x.Id)
+        };
+        var rows = ordered.Select(x => new PrizePoolDto
+        {
+            Id = x.Id, TournamentId = x.TournamentId, TournamentName = x.Tournament.Name,
+            Currency = x.Currency, TotalPrize = x.TotalPrize,
+            DistributionCount = x.Distributions.Count,
+            DistributedAmount = x.Distributions.Sum(d => d.Amount),
+            RemainingAmount = x.TotalPrize - x.Distributions.Sum(d => d.Amount)
+        });
+        return Result<PagedResult<PrizePoolDto>>.Success(await AdminPaging.ReadAsync(rows, request.Page, request.Size, cancellationToken));
+    }
 
     public async Task<Result<IReadOnlyList<PrizePoolDto>>> GetAllAsync(
         CancellationToken cancellationToken = default)

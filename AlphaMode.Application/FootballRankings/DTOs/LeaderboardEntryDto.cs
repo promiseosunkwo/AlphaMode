@@ -2,7 +2,7 @@ namespace AlphaMode.Application.FootballRankings.DTOs;
 
 public sealed class LeaderboardEntryDto
 {
-    public int Position { get; init; }
+    public int Position { get; set; }
     public Guid PlayerId { get; init; }
     public string UserId { get; init; } = string.Empty;
     public string GamerTag { get; init; } = string.Empty;

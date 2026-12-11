@@ -34,6 +34,12 @@ public interface IApplicationDbContext
     DbSet<Payment> Payments { get; }
 
     DbSet<Notification> Notifications { get; }
+    IQueryable<AlphaMode.Application.Notifications.DTOs.BroadcastNotificationRow> BroadcastNotificationRows() =>
+        Notifications.AsNoTracking().Select(x => new AlphaMode.Application.Notifications.DTOs.BroadcastNotificationRow
+        {
+            Title = x.Title, Message = x.Message, TitleLength = x.Title.Length, MessageLength = x.Message.Length,
+            CreatedDate = x.CreatedDate, IsRead = x.IsRead
+        });
 
     DbSet<AuditLog> AuditLogs { get; }
 

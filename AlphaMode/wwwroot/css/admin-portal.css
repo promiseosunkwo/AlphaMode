@@ -42,3 +42,11 @@
     outline: 2px solid var(--adm-primary);
     outline-offset: 2px;
 }
+
+.adm-list-filters { flex-wrap: wrap; }
+.adm-list-filters .adm-search { min-width: 0; }
+.adm-list-filters select { max-width: 100%; }
+.adm-list-filters :is(input, select):focus-visible {
+    outline: 2px solid var(--adm-primary);
+    outline-offset: 2px;
+}

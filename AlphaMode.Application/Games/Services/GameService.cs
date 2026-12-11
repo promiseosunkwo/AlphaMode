@@ -21,6 +21,39 @@ public class GameService : IGameService
         _actor = actor;
     }
 
+    public async Task<Result<IReadOnlyList<AdminLookupOption>>> GetAdminOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<IReadOnlyList<AdminLookupOption>>.Failure("Access denied.");
+
+        var options = await _context.Games.AsNoTracking().OrderBy(x => x.Name).ThenBy(x => x.Id)
+            .Select(x => new AdminLookupOption(x.Id, x.Name)).ToListAsync(cancellationToken);
+        return Result<IReadOnlyList<AdminLookupOption>>.Success(options);
+    }
+
+    public async Task<Result<PagedResult<GameDto>>> GetAdminPageAsync(AdminPageRequest request, bool? active, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PagedResult<GameDto>>.Failure("Access denied.");
+        var query = _context.Games.AsNoTracking();
+        var term = request.Term;
+        if (term.Length > 0) query = query.Where(x => x.Name.ToUpper().Contains(term) || x.Platform.ToUpper().Contains(term) || x.Version.ToUpper().Contains(term));
+        if (active.HasValue) query = query.Where(x => x.IsActive == active);
+        var ordered = request.Sort switch
+        {
+            AdminListSort.NameDescending => query.OrderByDescending(x => x.Name).ThenBy(x => x.Id),
+            AdminListSort.DateAscending => query.OrderBy(x => x.CreatedDate).ThenBy(x => x.Id),
+            AdminListSort.DateDescending => query.OrderByDescending(x => x.CreatedDate).ThenBy(x => x.Id),
+            _ => query.OrderBy(x => x.Name).ThenBy(x => x.Id)
+        };
+        var rows = ordered.Select(x => new GameDto
+        {
+            Id = x.Id, Name = x.Name, Slug = x.Slug, Version = x.Version, Platform = x.Platform,
+            ImageUrl = x.ImageUrl, IsActive = x.IsActive, TournamentCount = x.Tournaments.Count, CreatedDate = x.CreatedDate
+        });
+        return Result<PagedResult<GameDto>>.Success(await AdminPaging.ReadAsync(rows, request.Page, request.Size, cancellationToken));
+    }
+
     public async Task<Result<IReadOnlyList<GameDto>>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {

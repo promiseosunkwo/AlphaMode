@@ -56,6 +56,7 @@ public static class DependencyInjection
         services.AddScoped<IRankingQueryService, RankingQueryService>();
         // Dashboard pages share one read-only query service so their totals and match lists cannot drift apart.
         services.AddScoped<IDashboardQueryService, DashboardQueryService>();
+        services.AddScoped<IAdminReportsQuery, AdminReportsQuery>();
         // Notifications are persisted per recipient so read state remains private to each player.
         services.AddScoped<INotificationService, NotificationService>();
 

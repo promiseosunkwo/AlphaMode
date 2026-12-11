@@ -1,4 +1,5 @@
 @rendermode InteractiveServer
+@implements IDisposable
 @using AlphaMode.Services
 @using Microsoft.AspNetCore.Components.Authorization
 @inject AuthenticationStateProvider AuthenticationStateProvider
@@ -16,6 +17,7 @@ else
 @code {
     [Parameter] public bool Sidebar { get; set; }
     private int unreadCount;
+    private string? userId;
     private string DisplayCount => unreadCount > 99 ? "99+" : unreadCount.ToString();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -23,10 +25,19 @@ else
         if (!firstRender) return;
 
         var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
-        var userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrWhiteSpace(userId)) return;
         unreadCount = await NotificationCount.GetAsync(userId) ?? 0;
+        NotificationCount.CountChanged += UpdateCount;
         StateHasChanged();
     }
+
+    private void UpdateCount(string owner, int count)
+    {
+        if (owner == userId)
+            _ = InvokeAsync(() => { unreadCount = count; StateHasChanged(); });
+    }
+
+    public void Dispose() => NotificationCount.CountChanged -= UpdateCount;
 }
 

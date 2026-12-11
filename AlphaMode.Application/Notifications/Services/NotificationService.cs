@@ -18,6 +18,23 @@ public sealed class NotificationService : INotificationService
         _actor = actor;
     }
 
+    public async Task<Result<int>> GetUnreadCountAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsUserAsync(userId)) return Result<int>.Failure("Access denied.");
+        var count = await _context.Notifications.AsNoTracking().CountAsync(x => x.UserId == userId && !x.IsRead, cancellationToken);
+        return Result<int>.Success(count);
+    }
+
+    public async Task<Result<PagedResult<NotificationDto>>> GetInboxPageAsync(string userId, int page, int size, bool? isRead, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsUserAsync(userId)) return Result<PagedResult<NotificationDto>>.Failure("Access denied.");
+        var query = _context.Notifications.AsNoTracking().Where(x => x.UserId == userId);
+        if (isRead.HasValue) query = query.Where(x => x.IsRead == isRead);
+        var rows = query.OrderByDescending(x => x.CreatedDate).ThenByDescending(x => x.Id)
+            .Select(x => new NotificationDto { Id = x.Id, Title = x.Title, Message = x.Message, IsRead = x.IsRead, CreatedAt = x.CreatedDate });
+        return Result<PagedResult<NotificationDto>>.Success(await PortalPaging.ReadAsync(rows, page, size, cancellationToken));
+    }
+
     public async Task<Result<IReadOnlyList<NotificationDto>>> GetForUserAsync(string userId, CancellationToken cancellationToken = default)
     {
         if (!await _actor.IsUserAsync(userId))
@@ -74,6 +91,41 @@ public sealed class NotificationService : INotificationService
         _context.Notifications.AddRange(userIds.Select(userId => new Notification { Id = Guid.NewGuid(), UserId = userId, Title = request.Title.Trim(), Message = request.Message.Trim() }));
         await _context.SaveChangesAsync(cancellationToken);
         return Result<int>.Success(userIds.Count, $"Notification sent to {userIds.Count} player(s).");
+    }
+
+    public async Task<Result<PagedResult<NotificationBroadcastDto>>> GetAdminPageAsync(
+        AdminPageRequest request, BroadcastReadFilter filter, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsAdministratorAsync())
+            return Result<PagedResult<NotificationBroadcastDto>>.Failure("Access denied.");
+
+        var source = _context.BroadcastNotificationRows();
+        var groups = source.GroupBy(x => new
+        {
+            x.Title, x.Message, x.TitleLength, x.MessageLength,
+            x.CreatedDate.Year, x.CreatedDate.Month, x.CreatedDate.Day,
+            x.CreatedDate.Hour, x.CreatedDate.Minute
+        }).Select(group => new NotificationBroadcastDto
+        {
+            Title = group.Key.Title,
+            Message = group.Key.Message,
+            SentAt = group.Max(x => x.CreatedDate),
+            RecipientCount = group.Count(),
+            UnreadCount = group.Count(x => !x.IsRead),
+            TitleLength = group.Key.TitleLength,
+            MessageLength = group.Key.MessageLength
+        });
+        groups = filter switch
+        {
+            BroadcastReadFilter.Read => groups.Where(x => x.UnreadCount == 0),
+            BroadcastReadFilter.Unread => groups.Where(x => x.UnreadCount > 0),
+            _ => groups
+        };
+
+        var rows = groups.OrderByDescending(x => x.SentAt).ThenBy(x => x.Title).ThenBy(x => x.TitleLength)
+            .ThenBy(x => x.Message).ThenBy(x => x.MessageLength);
+        return Result<PagedResult<NotificationBroadcastDto>>.Success(
+            await AdminPaging.ReadAsync(rows, request.Page, request.Size, cancellationToken));
     }
 
     public async Task<Result<IReadOnlyList<NotificationBroadcastDto>>> GetRecentBroadcastsAsync(CancellationToken cancellationToken = default)

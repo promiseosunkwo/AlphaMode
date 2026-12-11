@@ -1,19 +1,29 @@
 @page "/admin/notifications"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 @rendermode InteractiveServer
+@implements IDisposable
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Services
 @inject IServiceScopeFactory ReadScopeFactory
 @layout AlphaMode.Components.Layout.AdminLayout
 @using AlphaMode.Application.Notifications.DTOs
 @using AlphaMode.Application.Notifications.Interfaces
-@using AlphaMode.Application.Tournaments.DTOs
 @using AlphaMode.Application.Tournaments.Interfaces
 @using AlphaMode.Components.Sections.AdminSectionComponents
 @inject INotificationService NotificationService
-@inject ITournamentService TournamentService
 @inject AlphaMode.Services.ToastService Toast
 
 <PageTitle>Notifications · AlphaMode Admin</PageTitle>
 <AdminPageHeader Title="Notifications" Description="Send focused in-app updates and review recent delivery activity."><Actions><button class="adm-button primary" @onclick="Compose">✦ Compose notification</button></Actions></AdminPageHeader>
+
+<section class="adm-panel">
+    <div class="adm-toolbar adm-list-filters">
+        <select aria-label="Broadcast read status" @bind="readFilter" @bind:after="FilterAsync">
+            <option value="All">All</option><option value="Read">Read</option><option value="Unread">Unread</option>
+        </select>
+        <p>Read means all recipients have read the broadcast. Identical broadcasts sent within the same UTC minute may be merged.</p>
+    </div>
+</section>
 
 <RefreshStatus IsRefreshing="@(isLoading && hasLoadedResults)" />
 @if (errorMessage is not null)
@@ -26,9 +36,11 @@
 }
 else if (hasLoadedResults)
 {
-    <section class="adm-panel loading-reveal" aria-busy="@(isLoading ? "true" : "false")"><div class="adm-panel-header"><div><p class="adm-eyebrow">Communication log</p><h2>Recently sent</h2></div><span class="adm-count">@broadcasts.Count</span></div>
-        @if (broadcasts.Count == 0) { <EmptyState Title="No notifications sent" Message="Use Compose notification to send the first player update." /> }
-        else { <div class="adm-notification-list">@foreach (var note in broadcasts) { <article><span class="adm-notification-icon">✦</span><div><div class="adm-notification-heading"><strong>@note.Title</strong><span>@note.SentAt.ToLocalTime().ToString("dd MMM · HH:mm")</span></div><p>@note.Message</p><small>@note.RecipientCount recipient(s) · In-app</small></div></article> }</div> }
+    <section class="adm-panel loading-reveal" aria-busy="@(isLoading ? "true" : "false")"><div class="adm-panel-header"><div><p class="adm-eyebrow">Communication log</p><h2>Recently sent</h2></div><span class="adm-count">@broadcasts.TotalCount</span></div>
+        @if (broadcasts.TotalCount == 0) { <EmptyState Title="No matching broadcasts" Message="Change the read filter or compose a notification." /> }
+        else { <div class="adm-notification-list">@foreach (var note in broadcasts.Items) { <article><span class="adm-notification-icon">✦</span><div><div class="adm-notification-heading"><strong>@note.Title</strong><span>@note.SentAt.ToLocalTime().ToString("dd MMM · HH:mm")</span></div><p>@note.Message</p><small>@note.RecipientCount recipient(s) · @note.UnreadCount unread</small></div></article> }</div> }
+        <Pagination IsAdmin="true" CurrentPage="broadcasts.Page" CurrentPageChanged="ChangePageAsync"
+                    PageSize="pageSize" PageSizeChanged="ChangeSizeAsync" TotalItems="broadcasts.TotalCount" IsBusy="isLoading" />
     </section>
 }
 
@@ -43,7 +55,22 @@ else if (hasLoadedResults)
 </ChildContent></AdminModal>
 
 @code {
-    private List<NotificationBroadcastDto> broadcasts = []; private IReadOnlyList<TournamentDto> tournaments = []; private SendNotificationRequest model = new(); private bool open; private bool isLoading = true;
+    private PagedResult<NotificationBroadcastDto> broadcasts = new();
+    private IReadOnlyList<AdminLookupOption> tournaments = [];
+    private SendNotificationRequest model = new();
+    private readonly AdminRead requests = new();
+    private int page = 1;
+    private int pageSize = AdminPaging.DefaultPageSize;
+    private BroadcastReadFilter readFilter;
+    private bool hasTournamentOptions;
+    private bool open;
+    private bool isLoading = true;
+
+    public void Dispose() => requests.Dispose();
+
+    private Task ChangePageAsync(int value) { page = value; return LoadAsync(); }
+    private Task ChangeSizeAsync(int value) { pageSize = value; return FilterAsync(); }
+    private Task FilterAsync() { page = 1; return LoadAsync(); }
     private bool hasLoadedResults;
     private bool isSaving;
     private string? errorMessage;
@@ -56,43 +83,45 @@ else if (hasLoadedResults)
     }
     private async Task LoadAsync()
     {
+        var token = requests.Begin();
         isLoading = true;
         errorMessage = null;
-
         try
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
-            var result = await scope.ServiceProvider.GetRequiredService<INotificationService>().GetRecentBroadcastsAsync();
-            if (result.Succeeded)
+            var result = await scope.ServiceProvider.GetRequiredService<INotificationService>()
+                .GetAdminPageAsync(new(page, pageSize), readFilter, token);
+            token.ThrowIfCancellationRequested();
+            if (result.Succeeded && result.Value is { } value)
             {
-                broadcasts = result.Value?.ToList() ?? [];
+                broadcasts = value;
+                page = value.Page;
                 hasLoadedResults = true;
             }
             else
-            {
                 errorMessage = "Notification history could not be loaded.";
-            }
 
-            isLoading = false;
-            StateHasChanged();
-
-            var tournamentResult = await scope.ServiceProvider.GetRequiredService<ITournamentService>().GetAllAsync();
-            if (!tournamentResult.Succeeded)
+            if (!hasTournamentOptions)
             {
-                errorMessage ??= "Tournament options could not be loaded.";
-                return;
+                var options = await scope.ServiceProvider.GetRequiredService<ITournamentService>().GetAdminOptionsAsync(cancellationToken: token);
+                token.ThrowIfCancellationRequested();
+                if (options.Succeeded)
+                {
+                    tournaments = options.Value ?? [];
+                    hasTournamentOptions = true;
+                }
+                else
+                    errorMessage ??= "Tournament options could not be loaded.";
             }
-
-            tournaments = tournamentResult.Value ?? [];
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
         {
-            Console.WriteLine(ex);
-            errorMessage = hasLoadedResults ? "Unable to load tournament options." : "Notification history could not be loaded.";
+            if (!token.IsCancellationRequested) errorMessage = "Notification history could not be loaded.";
         }
         finally
         {
-            isLoading = false;
+            if (!token.IsCancellationRequested) isLoading = false;
         }
     }
 

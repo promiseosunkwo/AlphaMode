@@ -1,5 +1,7 @@
 @page "/dashboard/ranking"
 @rendermode InteractiveServer
+@implements IDisposable
+@using AlphaMode.Application.Common.Models
 @layout AlphaMode.Components.Layout.UserLayout
 @using AlphaMode.Application.FootballRankings.DTOs
 @using AlphaMode.Application.FootballRankings.Interfaces
@@ -65,10 +67,23 @@
 
 
 
+@if (displayedGameId != Guid.Empty && errorMessage is null)
+{
+    <Pagination IsPortal="true" CurrentPage="rankingPage.Page" CurrentPageChanged="ChangePageAsync"
+                PageSize="pageSize" PageSizeChanged="ChangeSizeAsync" TotalItems="rankingPage.TotalCount"
+                IsBusy="isLoading" AriaLabel="Leaderboard pages" />
+}
+
 @code {
 
     private IReadOnlyList<GameDto> games = [];
-    private IReadOnlyList<LeaderboardEntryDto> leaderboard = [];
+    private PagedResult<LeaderboardEntryDto> rankingPage = new();
+    private IReadOnlyList<LeaderboardEntryDto> leaderboard => rankingPage.Items;
+    private int page = 1;
+    private int pageSize = PortalPaging.DefaultSize;
+    public void Dispose() => rankingVersion.Cancel();
+    private Task ChangePageAsync(int value) { page = value; return LoadRankingAsync(); }
+    private Task ChangeSizeAsync(int value) { pageSize = value; page = 1; return LoadRankingAsync(); }
     private PlayerRatingSummaryDto? summary;
     private Guid selectedGameId;
     private string? currentUserId;
@@ -126,6 +141,7 @@
             return Task.CompletedTask;
 
         selectedGameId = id;
+        page = 1;
         return LoadRankingAsync();
     }
 
@@ -138,18 +154,18 @@
             return;
         }
 
-        var request = rankingVersion.Begin();
+        var token = rankingVersion.BeginCancelable();
         isLoading = true;
         errorMessage = null;
         try
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<IRankingQueryService>();
-            var boardResult = await reader.GetLeaderboardAsync(gameId);
-            if (!rankingVersion.IsCurrent(request)) return;
+            var boardResult = await reader.GetLeaderboardPageAsync(gameId, page, pageSize, token);
+            if (token.IsCancellationRequested) return;
 
-            var summaryResult = await reader.GetPlayerSummaryAsync(currentUserId ?? string.Empty, gameId);
-            if (!rankingVersion.IsCurrent(request)) return;
+            var summaryResult = await reader.GetPlayerSummaryAsync(currentUserId ?? string.Empty, gameId, token);
+            if (token.IsCancellationRequested) return;
 
             if (!boardResult.Succeeded || !summaryResult.Succeeded)
             {
@@ -157,18 +173,20 @@
                 return;
             }
 
-            leaderboard = boardResult.Value ?? [];
+            rankingPage = boardResult.Value ?? new();
+            page = rankingPage.Page;
             summary = summaryResult.Value;
             displayedGameId = gameId;
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Console.WriteLine(ex);
-            if (rankingVersion.IsCurrent(request)) errorMessage = "Rankings could not be loaded.";
+            if (!token.IsCancellationRequested) errorMessage = "Rankings could not be loaded.";
         }
         finally
         {
-            if (rankingVersion.IsCurrent(request)) isLoading = false;
+            if (!token.IsCancellationRequested) isLoading = false;
         }
     }
 

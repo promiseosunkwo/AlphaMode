@@ -915,6 +915,22 @@ public class PaymentService : IPaymentService
             .Success(payment);
     }
 
+    public async Task<Result<PagedResult<PlayerPaymentDto>>> GetPlayerPaymentPageAsync(string userId, int page, int size, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsUserAsync(userId)) return Result<PagedResult<PlayerPaymentDto>>.Failure("Access denied.");
+        var rows = _context.Payments.AsNoTracking().Where(x => x.Player.UserId == userId)
+            .OrderByDescending(x => x.CreatedDate).ThenByDescending(x => x.Id)
+            .Select(x => new PlayerPaymentDto
+            {
+                Id = x.Id, TournamentRegistrationId = x.TournamentRegistrationId,
+                TournamentName = x.Tournament == null ? string.Empty : x.Tournament.Name,
+                GameName = x.Tournament == null ? string.Empty : x.Tournament.Game.Name,
+                Amount = x.Amount, Currency = x.Currency, Status = x.Status,
+                TransactionReference = x.TransactionReference, CreatedDate = x.CreatedDate
+            });
+        return Result<PagedResult<PlayerPaymentDto>>.Success(await PortalPaging.ReadAsync(rows, page, size, cancellationToken));
+    }
+
     public async Task<Result<IReadOnlyList<PlayerPaymentDto>>>GetPlayerPaymentsAsync(string userId,  CancellationToken cancellationToken = default)
     {
         if (!await _actor.IsUserAsync(userId))

@@ -1,6 +1,8 @@
 @page "/dashboard/my-tournaments"
 @layout AlphaMode.Components.Layout.UserLayout
 @rendermode InteractiveServer
+@implements IDisposable
+@using AlphaMode.Application.Common.Models
 @inject IServiceScopeFactory ReadScopeFactory
 
 @using System.Security.Claims
@@ -27,32 +29,32 @@
 <div class="portal-filter-row">
 
     <button type="button"
-            class="@(selectedFilter == TournamentFilter.All ? "active" : null)"
-            @onclick="() => SelectFilter(TournamentFilter.All)">
+            class="@(selectedFilter == MyTournamentFilter.All ? "active" : null)"
+            @onclick="() => SelectFilter(MyTournamentFilter.All)">
         All
     </button>
 
     <button type="button"
-            class="@(selectedFilter == TournamentFilter.Upcoming ? "active" : null)"
-            @onclick="() => SelectFilter(TournamentFilter.Upcoming)">
+            class="@(selectedFilter == MyTournamentFilter.Upcoming ? "active" : null)"
+            @onclick="() => SelectFilter(MyTournamentFilter.Upcoming)">
         Upcoming
     </button>
 
     <button type="button"
-            class="@(selectedFilter == TournamentFilter.PaymentPending ? "active" : null)"
-            @onclick="() => SelectFilter(TournamentFilter.PaymentPending)">
+            class="@(selectedFilter == MyTournamentFilter.PaymentPending ? "active" : null)"
+            @onclick="() => SelectFilter(MyTournamentFilter.PaymentPending)">
         Payment pending
     </button>
 
     <button type="button"
-            class="@(selectedFilter == TournamentFilter.CheckedIn ? "active" : null)"
-            @onclick="() => SelectFilter(TournamentFilter.CheckedIn)">
+            class="@(selectedFilter == MyTournamentFilter.CheckedIn ? "active" : null)"
+            @onclick="() => SelectFilter(MyTournamentFilter.CheckedIn)">
         Checked in
     </button>
 
     <button type="button"
-            class="@(selectedFilter == TournamentFilter.Completed ? "active" : null)"
-            @onclick="() => SelectFilter(TournamentFilter.Completed)">
+            class="@(selectedFilter == MyTournamentFilter.Completed ? "active" : null)"
+            @onclick="() => SelectFilter(MyTournamentFilter.Completed)">
         Completed
     </button>
 
@@ -68,7 +70,7 @@
 {
     <PortalSkeleton Label="Loading your tournaments" Variant="card" Rows="3" CssClass="my-tournament-grid" />
 }
-else if (hasLoadedResults && !FilteredTournaments.Any())
+else if (hasLoadedResults && !tournaments.Items.Any())
 {
     <div class="portal-empty-state">
 
@@ -78,7 +80,7 @@ else if (hasLoadedResults && !FilteredTournaments.Any())
             @GetEmptyMessage()
         </p>
 
-        @if (selectedFilter == TournamentFilter.All)
+        @if (selectedFilter == MyTournamentFilter.All)
         {
             <button type="button"
                     class="portal-button primary"
@@ -93,7 +95,7 @@ else if (hasLoadedResults)
 {
     <section class="my-tournament-grid loading-reveal" aria-busy="@(isLoading ? "true" : "false")">
 
-        @foreach (var tournament in FilteredTournaments)
+        @foreach (var tournament in tournaments.Items)
         {
             <article class="my-tournament-card"
                      @key="tournament.RegistrationId">
@@ -345,9 +347,24 @@ else if (hasLoadedResults)
 }
 
 
+@if (hasLoadedResults)
+{
+    <Pagination IsPortal="true" CurrentPage="tournaments.Page" CurrentPageChanged="ChangePageAsync"
+                PageSize="pageSize" PageSizeChanged="ChangeSizeAsync" TotalItems="tournaments.TotalCount"
+                IsBusy="isLoading" AriaLabel="My tournament pages" />
+}
+
 @code {
 
-    private List<MyTournamentDto> tournaments = new();
+    private PagedResult<MyTournamentDto> tournaments = new();
+    private readonly ReadVersion reads = new();
+    private int page = 1;
+    private int pageSize = PortalPaging.DefaultSize;
+
+    public void Dispose() => reads.Cancel();
+    private Task ChangePageAsync(int value) { page = value; return LoadTournamentsAsync(); }
+    private Task ChangeSizeAsync(int value) { pageSize = value; return ResetPageAsync(); }
+    private Task ResetPageAsync() { page = 1; return LoadTournamentsAsync(); }
 
     private bool isLoading = true;
     private bool hasLoadedResults;
@@ -357,7 +374,7 @@ else if (hasLoadedResults)
 
     private string? currentUserId;
 
-    private TournamentFilter selectedFilter = TournamentFilter.All;
+    private MyTournamentFilter selectedFilter = MyTournamentFilter.All;
 
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -391,111 +408,51 @@ else if (hasLoadedResults)
     // LOAD
     // =====================================================
 
-    private async Task LoadTournamentsAsync()
+    private Task LoadTournamentsAsync() => ReadPageAsync();
+
+    private async Task ReadPageAsync()
     {
+        var token = reads.BeginCancelable();
+        isLoading = true;
+        loadError = null;
         if (string.IsNullOrWhiteSpace(currentUserId))
         {
             loadError = "Your account could not be identified.";
-
             isLoading = false;
-
             return;
         }
-
-        isLoading = true;
-        loadError = null;
 
         try
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
-            var reader = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
-            var result =
-                await reader.GetMyTournamentsAsync(
-                        currentUserId);
-
-            if (!result.Succeeded ||
-                result.Value is null)
+            var service = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
+            var result = await service.GetMyTournamentPageAsync(currentUserId, page, pageSize, selectedFilter, token);
+            token.ThrowIfCancellationRequested();
+            if (!result.Succeeded || result.Value is null)
             {
-
-                loadError = "Unable to load your tournaments.";
-
+                loadError = result.Error ?? "Unable to load your tournaments.";
                 return;
             }
-
+            tournaments = result.Value;
+            page = tournaments.Page;
             hasLoadedResults = true;
-            tournaments =
-                result.Value.ToList();
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
         {
-            Console.WriteLine(ex);
-
-
-            loadError = "Unable to load your tournaments.";
+            if (!token.IsCancellationRequested) loadError = "Unable to load your tournaments.";
         }
         finally
         {
-            isLoading = false;
+            if (!token.IsCancellationRequested) isLoading = false;
         }
     }
 
-
-    // =====================================================
-    // FILTERING
-    // =====================================================
-
-    private IEnumerable<MyTournamentDto>
-        FilteredTournaments
+    private Task SelectFilter(MyTournamentFilter filter)
     {
-        get
-        {
-            var now =
-                DateTime.UtcNow;
-
-            return selectedFilter switch
-            {
-                TournamentFilter.Upcoming =>
-                    tournaments.Where(x =>
-                        x.StartDate > now &&
-                        x.RegistrationStatus !=
-                            TournamentRegistrationStatus.Cancelled &&
-                        x.RegistrationStatus !=
-                            TournamentRegistrationStatus.Withdrawn &&
-                        x.RegistrationStatus !=
-                            TournamentRegistrationStatus.Disqualified),
-
-                TournamentFilter.PaymentPending =>
-                    tournaments.Where(x =>
-                        x.RegistrationStatus ==
-                        TournamentRegistrationStatus.PendingPayment),
-
-                TournamentFilter.CheckedIn =>
-                    tournaments.Where(x =>
-                        x.RegistrationStatus ==
-                        TournamentRegistrationStatus.CheckedIn),
-
-                TournamentFilter.Completed =>
-                    tournaments.Where(x =>
-                        x.EndDate <= now),
-
-                _ =>
-                    tournaments
-            };
-        }
+        selectedFilter = filter;
+        return ResetPageAsync();
     }
-
-
-    private void SelectFilter(
-        TournamentFilter filter)
-    {
-        selectedFilter =
-            filter;
-    }
-
-
-    // =====================================================
-    // CHECK-IN
-    // =====================================================
 
     private static bool CanCheckIn(
         MyTournamentDto tournament)
@@ -825,16 +782,16 @@ else if (hasLoadedResults)
     {
         return selectedFilter switch
         {
-            TournamentFilter.PaymentPending =>
+            MyTournamentFilter.PaymentPending =>
                 "No pending payments",
 
-            TournamentFilter.CheckedIn =>
+            MyTournamentFilter.CheckedIn =>
                 "No checked-in tournaments",
 
-            TournamentFilter.Completed =>
+            MyTournamentFilter.Completed =>
                 "No completed tournaments",
 
-            TournamentFilter.Upcoming =>
+            MyTournamentFilter.Upcoming =>
                 "No upcoming tournaments",
 
             _ =>
@@ -847,16 +804,16 @@ else if (hasLoadedResults)
     {
         return selectedFilter switch
         {
-            TournamentFilter.PaymentPending =>
+            MyTournamentFilter.PaymentPending =>
                 "You don't currently have any tournament entries awaiting payment.",
 
-            TournamentFilter.CheckedIn =>
+            MyTournamentFilter.CheckedIn =>
                 "Your checked-in tournaments will appear here.",
 
-            TournamentFilter.Completed =>
+            MyTournamentFilter.Completed =>
                 "Your completed tournaments will appear here.",
 
-            TournamentFilter.Upcoming =>
+            MyTournamentFilter.Upcoming =>
                 "You don't currently have an upcoming tournament.",
 
             _ =>
@@ -865,13 +822,6 @@ else if (hasLoadedResults)
     }
 
 
-    private enum TournamentFilter
-    {
-        All,
-        Upcoming,
-        PaymentPending,
-        CheckedIn,
-        Completed
-    }
+
 }
 

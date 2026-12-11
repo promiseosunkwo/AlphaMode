@@ -1,5 +1,6 @@
 @page "/tournaments"
 @rendermode InteractiveServer
+@implements IDisposable
 @using AlphaMode.Application.Tournaments.DTOs
 @using AlphaMode.Application.Tournaments.Interfaces
 @using AlphaMode.Components.Sections.Shared
@@ -11,39 +12,53 @@
 <PageTitle>Tournaments | AlphaMode</PageTitle>
 @* This directory replaces the former demo tournament lists with published database records. *@
 <div class="alpha-page"><Navbar /><main class="public-main"><section class="public-hero"><div><span>Competition hub</span><h1>Find your next tournament</h1><p>Discover open registrations, follow live competitions, and revisit completed events.</p></div></section>
-<section class="public-section"><div class="public-toolbar"><div class="public-tabs">@foreach (var value in new[] { "All", "Open", "Upcoming", "Live", "Completed" }) { <button class="@(filter == value ? "active" : null)" @onclick="() => ChangeFilter(value)">@value</button> }</div><input class="public-search" placeholder="Search tournaments or games" value="@search" @oninput="ChangeSearch" /></div>
+<section class="public-section"><div class="public-toolbar"><div class="public-tabs">@foreach (var value in new[] { "All", "Open", "Upcoming", "Live", "Completed" }) { <button class="@(filter == value ? "active" : null)" @onclick="() => ChangeFilter(value)">@value</button> }</div><input class="public-search" placeholder="Search tournaments or games" aria-label="Search tournaments or games" maxlength="150" value="@search" @oninput="ChangeSearch" /></div>
 @if (isLoading) { <ContentSkeleton Variant="card" Rows="3" CssClass="public-card-grid" Label="Loading tournaments" /> } else if (!string.IsNullOrWhiteSpace(errorMessage)) { <ErrorState Message="@errorMessage" OnRetry="LoadAsync" /> } else if (tournaments.TotalCount == 0) { <EmptyState Title="No tournaments found" Message="Try another filter or check back when a new competition is published." /> } else { <div class="public-card-grid">@foreach (var item in tournaments.Items) { <article class="public-tournament-card"><div class="public-card-cover" style="@Cover(item)"><span>@item.GameName</span><b>@item.Status</b></div><div class="public-card-body"><small>@item.Format · @(item.EntryMode == AlphaMode.Domain.Enums.TournamentEntryMode.TournamentWithQualifiers
                             ? $"{item.RegisteredPlayers} registered · {item.FinalistCount} championship places"
-                            : $"{item.RegisteredPlayers}/{item.MaxPlayers} players")</small><h2>@item.Name</h2><p>@Truncate(item.Description, 110)</p><dl><div><dt>Starts</dt><dd>@item.StartDate.ToLocalTime().ToString("dd MMM yyyy")</dd></div><div><dt>Entry</dt><dd>@(item.EntryFee == 0 ? "Free" : item.EntryFee.ToString("N0"))</dd></div></dl><a class="public-button" href="/tournaments/@item.Slug">View tournament <span>→</span></a></div></article> }</div><Pagination CurrentPage="tournaments.Page" CurrentPageChanged="ChangePage" PageSize="PageSize" TotalItems="tournaments.TotalCount" AriaLabel="Tournament pages" /> }
+                            : $"{item.RegisteredPlayers}/{item.MaxPlayers} players")</small><h2>@item.Name</h2><p>@Truncate(item.Description, 110)</p><dl><div><dt>Starts</dt><dd>@item.StartDate.ToLocalTime().ToString("dd MMM yyyy")</dd></div><div><dt>Entry</dt><dd>@(item.EntryFee == 0 ? "Free" : item.EntryFee.ToString("N0"))</dd></div></dl><a class="public-button" href="/tournaments/@item.Slug">View tournament <span>→</span></a></div></article> }</div> }
+@if (tournaments.PageSize > 0)
+{
+<Pagination IsPortal="true" IsBusy="@(isLoading || !isInteractive)" CurrentPage="tournaments.Page" CurrentPageChanged="ChangePage" PageSize="PageSize" PageSizeChanged="ChangeSize" TotalItems="tournaments.TotalCount" AriaLabel="Tournament pages" /> }
 </section></main><Footer /></div>
 
 @code {
-    private const int PageSize = 9;
+    private int PageSize = PortalPaging.DefaultSize;
+    public void Dispose() => reads.Cancel();
+    private Task ChangeSize(int size) { PageSize = size; return ReadPageAsync(1); }
     private readonly AlphaMode.Services.ReadVersion reads = new();
     private PagedResult<TournamentDto> tournaments = new();
     private string filter = "All";
     private string search = string.Empty;
     private int requestedPage = 1;
-    private bool isLoading;
+    private bool isLoading = true;
+    private bool isInteractive;
     private string? errorMessage;
 
     protected override Task OnInitializedAsync() => LoadAsync();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+        isInteractive = true;
+        StateHasChanged();
+    }
     private Task LoadAsync() => ReadPageAsync(requestedPage);
 
-    private async Task ReadPageAsync(int page)
+    private async Task ReadPageAsync(int page, bool debounce = false)
     {
-        var request = reads.Begin();
+        var token = reads.BeginCancelable();
         requestedPage = page;
         isLoading = true;
         errorMessage = null;
         try
         {
+            if (debounce) await Task.Delay(300, token);
             var selectedStatus = filter == "Open" ? TournamentStatus.RegistrationOpen
                 : Enum.TryParse<TournamentStatus>(filter, out var status) ? status : (TournamentStatus?)null;
             await using var scope = ReadScopeFactory.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<ITournamentService>();
-            var result = await reader.GetPageAsync(page, PageSize, publicOnly: true, status: selectedStatus, search: search);
-            if (!reads.IsCurrent(request))
+            var result = await reader.GetPageAsync(page, PageSize, publicOnly: true, status: selectedStatus, search: search, cancellationToken: token);
+            if (token.IsCancellationRequested)
                 return;
 
             if (result.Succeeded && result.Value is not null)
@@ -54,15 +69,16 @@
             else
                 errorMessage = result.Error ?? "Unable to load tournaments.";
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Unable to load the public tournament directory");
-            if (reads.IsCurrent(request))
+            if (!token.IsCancellationRequested)
                 errorMessage = "Unable to load tournaments.";
         }
         finally
         {
-            if (reads.IsCurrent(request))
+            if (!token.IsCancellationRequested)
                 isLoading = false;
         }
     }
@@ -76,7 +92,7 @@
     private Task ChangeSearch(ChangeEventArgs args)
     {
         search = args.Value?.ToString() ?? string.Empty;
-        return ReadPageAsync(1);
+        return ReadPageAsync(1, debounce: true);
     }
 
     private Task ChangePage(int value) => ReadPageAsync(value);

@@ -18,3 +18,55 @@
     outline-offset: 2px;
 }
 .public-pagination { flex-wrap: wrap; }
+
+.adm-pagination {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: .75rem;
+    color: #334155;
+}
+
+.adm-pagination div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem;
+}
+
+.adm-pagination button,
+.adm-pagination .pagination-size select {
+    min-height: 2.5rem;
+    padding: .3rem .6rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .5rem;
+    background: white;
+    color: #3730a3;
+}
+
+.adm-pagination button.active {
+    background: #4338ca;
+    color: white;
+}
+
+.adm-pagination button:disabled { opacity: .55; }
+
+.portal-pagination {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    color: var(--portal-text);
+    margin-block: 1rem;
+}
+.portal-pagination div { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.portal-pagination button,
+.portal-pagination select {
+    min-height: 2.5rem;
+    border-radius: .5rem;
+    border: 1px solid #626673;
+    background: var(--portal-panel);
+    color: var(--portal-text);
+    padding: .3rem .65rem;
+}
+.portal-pagination button.active { background: #5034a3; border-color: #b7a2ff; }
+.portal-pagination button:disabled { opacity: .55; }

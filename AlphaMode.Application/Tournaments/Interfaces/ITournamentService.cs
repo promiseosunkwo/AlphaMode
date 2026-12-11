@@ -6,6 +6,8 @@ namespace AlphaMode.Application.Tournaments.Interfaces;
 
 public interface ITournamentService
 {
+    Task<Result<IReadOnlyList<AdminLookupOption>>> GetAdminOptionsAsync(bool includeHidden = false, CancellationToken cancellationToken = default);
+    Task<Result<PagedResult<TournamentDto>>> GetAdminPageAsync(AdminPageRequest request, TournamentStatus? status, Guid? gameId, TournamentFormat? format, CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<TournamentDto>>> GetAllAsync(CancellationToken cancellationToken = default);
 
     Task<Result<PagedResult<TournamentDto>>> GetPageAsync(int page, int pageSize, bool publicOnly,

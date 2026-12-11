@@ -11,6 +11,23 @@ public sealed class RankingQueryService : IRankingQueryService
     private readonly IApplicationDbContext _context;
     public RankingQueryService(IApplicationDbContext context) => _context = context;
 
+    public async Task<Result<PagedResult<LeaderboardEntryDto>>> GetLeaderboardPageAsync(Guid gameId, int page, int size, CancellationToken cancellationToken = default)
+    {
+        if (gameId == Guid.Empty) return Result<PagedResult<LeaderboardEntryDto>>.Failure("Select a game.");
+        var rows = _context.Rankings.AsNoTracking().Where(x => x.GameId == gameId)
+            .OrderByDescending(x => x.EloRating).ThenByDescending(x => x.MatchesPlayed).ThenBy(x => x.Player.GamerTag)
+            .ThenBy(x => x.PlayerId)
+            .Select(x => new LeaderboardEntryDto
+            {
+                PlayerId = x.PlayerId, UserId = x.Player.UserId, GamerTag = x.Player.GamerTag,
+                EloRating = x.EloRating, MatchesPlayed = x.MatchesPlayed, Wins = x.Wins, Draws = x.Draws, Losses = x.Losses
+            });
+        var result = await PortalPaging.ReadAsync(rows, page, size, cancellationToken);
+        var position = result.FirstItemNumber;
+        foreach (var entry in result.Items) entry.Position = position++;
+        return Result<PagedResult<LeaderboardEntryDto>>.Success(result);
+    }
+
     public async Task<Result<IReadOnlyList<LeaderboardEntryDto>>> GetLeaderboardAsync(Guid gameId, int take = 100, CancellationToken cancellationToken = default)
     {
         if (gameId == Guid.Empty) return Result<IReadOnlyList<LeaderboardEntryDto>>.Failure("Select a game.");

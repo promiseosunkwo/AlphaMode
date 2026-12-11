@@ -565,43 +565,64 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     }
 
 
-    public async Task<Result<IReadOnlyList<UserTournamentDto>>>GetAvailableForUserAsync(string userId, CancellationToken cancellationToken = default)
+    public async Task<Result<PagedResult<UserTournamentDto>>> GetAvailablePageAsync(
+        string userId, int page, int pageSize, AvailableTournamentFilter filter, CancellationToken cancellationToken = default)
     {
-        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<IReadOnlyList<UserTournamentDto>>.Failure("Access denied.");
+        if (!await _actor.IsUserAsync(userId)) return Result<PagedResult<UserTournamentDto>>.Failure("Access denied.");
+        var playerId = await _context.Players.AsNoTracking().Where(x => x.UserId == userId)
+            .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(cancellationToken);
+        if (!playerId.HasValue) return Result<PagedResult<UserTournamentDto>>.Failure("Player profile was not found.");
 
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Result<IReadOnlyList<UserTournamentDto>>
-                .Failure("User account could not be identified.");
-        }
+        var query = AvailableTournaments(DateTime.UtcNow);
+        var term = filter.Search?.Trim() ?? string.Empty;
+        term = term[..Math.Min(term.Length, 150)].ToUpperInvariant();
+        if (term.Length > 0) query = query.Where(x => x.Name.ToUpper().Contains(term));
+        if (filter.GameId.HasValue) query = query.Where(x => x.GameId == filter.GameId);
+        if (filter.Status.HasValue) query = query.Where(x => x.Status == filter.Status);
+        if (filter.Format.HasValue) query = query.Where(x => x.Format == filter.Format);
+        var rows = ProjectAvailable(query.OrderBy(x => x.StartDate).ThenBy(x => x.Id), playerId.Value);
+        return Result<PagedResult<UserTournamentDto>>.Success(await PortalPaging.ReadAsync(rows, page, pageSize, cancellationToken));
+    }
 
-        var player = await _context.Players
-            .AsNoTracking()
-            .FirstOrDefaultAsync(
-                x => x.UserId == userId,
-                cancellationToken);
+    public async Task<Result<IReadOnlyList<AdminLookupOption>>> GetAvailableGameOptionsAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsUserAsync(userId)) return Result<IReadOnlyList<AdminLookupOption>>.Failure("Access denied.");
+        var options = await AvailableTournaments(DateTime.UtcNow).Select(x => new { x.GameId, x.Game.Name })
+            .Distinct().OrderBy(x => x.Name).ThenBy(x => x.GameId)
+            .Select(x => new AdminLookupOption(x.GameId, x.Name)).ToListAsync(cancellationToken);
+        return Result<IReadOnlyList<AdminLookupOption>>.Success(options);
+    }
 
-        if (player is null)
-        {
-            return Result<IReadOnlyList<UserTournamentDto>>
-                .Failure("Player profile was not found.");
-        }
+    public async Task<Result<PagedResult<MyTournamentDto>>> GetMyTournamentPageAsync(
+        string userId, int page, int pageSize, MyTournamentFilter filter, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsUserAsync(userId)) return Result<PagedResult<MyTournamentDto>>.Failure("Access denied.");
+        if (!await _context.Players.AsNoTracking().AnyAsync(x => x.UserId == userId, cancellationToken))
+            return Result<PagedResult<MyTournamentDto>>.Failure("Player profile was not found.");
 
         var now = DateTime.UtcNow;
+        var query = _context.TournamentRegistrations.AsNoTracking().Where(x => x.Player.UserId == userId);
+        query = filter switch
+        {
+            MyTournamentFilter.Upcoming => query.Where(x => x.Tournament.StartDate > now &&
+                x.Status != TournamentRegistrationStatus.Cancelled && x.Status != TournamentRegistrationStatus.Withdrawn &&
+                x.Status != TournamentRegistrationStatus.Disqualified),
+            MyTournamentFilter.PaymentPending => query.Where(x => x.Status == TournamentRegistrationStatus.PendingPayment),
+            MyTournamentFilter.CheckedIn => query.Where(x => x.Status == TournamentRegistrationStatus.CheckedIn),
+            MyTournamentFilter.Completed => query.Where(x => x.Tournament.EndDate <= now),
+            _ => query
+        };
+        var rows = ProjectMyTournaments(query.OrderBy(x => x.Tournament.StartDate).ThenBy(x => x.Id));
+        return Result<PagedResult<MyTournamentDto>>.Success(await PortalPaging.ReadAsync(rows, page, pageSize, cancellationToken));
+    }
 
-        var tournaments = await _context.Tournaments.AsNoTracking()
+    private IQueryable<AlphaMode.Domain.Entities.Tournament> AvailableTournaments(DateTime now) =>
+        _context.Tournaments.AsNoTracking().Where(x => (_qualification.Enabled || x.EntryMode == TournamentEntryMode.DirectEntry) &&
+            x.EndDate > now && x.Status != TournamentStatus.Draft && x.Status != TournamentStatus.Completed &&
+            x.Status != TournamentStatus.Cancelled);
 
-            // Do not show finished/cancelled/archived tournaments
-            // in the available competition browser.
-            .Where(x =>
-                (_qualification.Enabled || x.EntryMode == TournamentEntryMode.DirectEntry) &&
-                x.EndDate > now &&
-                x.Status != TournamentStatus.Completed &&
-                x.Status != TournamentStatus.Cancelled)
-
-            .OrderBy(x => x.StartDate)
-
-            .Select(x => new UserTournamentDto
+    private IQueryable<UserTournamentDto> ProjectAvailable(IQueryable<AlphaMode.Domain.Entities.Tournament> query, Guid playerId) =>
+        query.Select(x => new UserTournamentDto
             {
                 Id = x.Id,
 
@@ -648,14 +669,14 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                 RegistrationId =
                     x.Registrations
                         .Where(r =>
-                            r.PlayerId == player.Id)
+                            r.PlayerId == playerId)
                         .Select(r => (Guid?)r.Id)
                         .FirstOrDefault(),
 
                 RegistrationStatus =
                     x.Registrations
                         .Where(r =>
-                            r.PlayerId == player.Id)
+                            r.PlayerId == playerId)
                         .Select(r =>
                             (TournamentRegistrationStatus?)r.Status)
                         .FirstOrDefault(),
@@ -663,7 +684,7 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                 PendingPaymentId =
                     x.Registrations
                         .Where(r =>
-                            r.PlayerId == player.Id)
+                            r.PlayerId == playerId)
                         .SelectMany(r => r.Payments)
                         .Where(p =>
                             p.Status == PaymentStatus.Pending &&
@@ -685,7 +706,104 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                             p.TournamentId == x.Id)
                         .Select(p => p.Currency)
                         .FirstOrDefault() ?? "NGN"
-            })
+            });
+
+    private IQueryable<MyTournamentDto> ProjectMyTournaments(IQueryable<RegistrationEntity> query) =>
+        query.Select(x => new MyTournamentDto
+                {
+                    RegistrationId = x.Id,
+
+                    TournamentId = x.TournamentId,
+
+                    TournamentName = x.Tournament.Name,
+
+                    TournamentSlug = x.Tournament.Slug,
+
+                    Description = x.Tournament.Description,
+
+                    GameId = x.Tournament.GameId,
+
+                    GameName = x.Tournament.Game.Name,
+
+                    ImageUrl = x.Tournament.ImageUrl,
+
+                    Format = x.Tournament.Format,
+
+                    TournamentStatus = x.Tournament.Status,
+
+                    RegistrationStatus = x.Status,
+
+                    StartDate = x.Tournament.StartDate,
+
+                    EndDate = x.Tournament.EndDate,
+
+                    RegisteredAt = x.CreatedDate,
+
+                    CheckedInAt = x.CheckedInAt,
+
+                    EntryFee = x.Tournament.EntryFee,
+
+                    MaxPlayers = x.Tournament.MaxPlayers,
+                    EntryMode = x.Tournament.EntryMode,
+                    CheckInOpensUtc = x.Tournament.CheckInOpensUtc,
+                    CheckInClosesUtc = x.Tournament.CheckInClosesUtc,
+                    QualificationEnabled = _qualification.Enabled,
+
+                    RegisteredPlayers = x.Tournament.Registrations.Count(r => r.Status == TournamentRegistrationStatus.Registered || r.Status == TournamentRegistrationStatus.CheckedIn),
+
+                    PrizePool = _context.PrizePools
+                            .Where(p =>
+                                p.TournamentId ==
+                                x.TournamentId)
+                            .Select(p =>
+                                (decimal?)p.TotalPrize)
+                            .FirstOrDefault() ?? 0,
+
+                    Currency = _context.PrizePools
+                            .Where(p =>
+                                p.TournamentId ==
+                                x.TournamentId)
+                            .Select(p =>
+                                p.Currency)
+                            .FirstOrDefault() ?? "NGN",
+
+                    PendingPaymentId = x.Payments
+                            .Where(p =>
+                                p.Status ==
+                                    PaymentStatus.Pending &&
+                                p.Type ==
+                                    PaymentType.TournamentEntry)
+                            .OrderByDescending(p =>
+                                p.CreatedDate)
+                            .Select(p =>
+                                (Guid?)p.Id)
+                            .FirstOrDefault()
+                });
+
+    public async Task<Result<IReadOnlyList<UserTournamentDto>>>GetAvailableForUserAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result<IReadOnlyList<UserTournamentDto>>.Failure("Access denied.");
+
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<IReadOnlyList<UserTournamentDto>>
+                .Failure("User account could not be identified.");
+        }
+
+        var player = await _context.Players
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.UserId == userId,
+                cancellationToken);
+
+        if (player is null)
+        {
+            return Result<IReadOnlyList<UserTournamentDto>>
+                .Failure("Player profile was not found.");
+        }
+
+        var tournaments = await ProjectAvailable(AvailableTournaments(DateTime.UtcNow)
+                .OrderBy(x => x.StartDate).ThenBy(x => x.Id), player.Id)
             .ToListAsync(cancellationToken);
 
         return Result<IReadOnlyList<UserTournamentDto>>
@@ -777,81 +895,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
                 .Failure("Player profile was not found.");
         }
 
-        var registrations = await _context.TournamentRegistrations
-                .AsNoTracking()
-                .Where(x =>
-                    x.Player.UserId == userId)
-                .OrderBy(x => x.Tournament.StartDate)
-                .Select(x => new MyTournamentDto
-                {
-                    RegistrationId = x.Id,
-
-                    TournamentId = x.TournamentId,
-
-                    TournamentName = x.Tournament.Name,
-
-                    TournamentSlug = x.Tournament.Slug,
-
-                    Description = x.Tournament.Description,
-
-                    GameId = x.Tournament.GameId,
-
-                    GameName = x.Tournament.Game.Name,
-
-                    ImageUrl = x.Tournament.ImageUrl,
-
-                    Format = x.Tournament.Format,
-
-                    TournamentStatus = x.Tournament.Status,
-
-                    RegistrationStatus = x.Status,
-
-                    StartDate = x.Tournament.StartDate,
-
-                    EndDate = x.Tournament.EndDate,
-
-                    RegisteredAt = x.CreatedDate,
-
-                    CheckedInAt = x.CheckedInAt,
-
-                    EntryFee = x.Tournament.EntryFee,
-
-                    MaxPlayers = x.Tournament.MaxPlayers,
-                    EntryMode = x.Tournament.EntryMode,
-                    CheckInOpensUtc = x.Tournament.CheckInOpensUtc,
-                    CheckInClosesUtc = x.Tournament.CheckInClosesUtc,
-                    QualificationEnabled = _qualification.Enabled,
-
-                    RegisteredPlayers = x.Tournament.Registrations.Count(r => r.Status == TournamentRegistrationStatus.Registered || r.Status == TournamentRegistrationStatus.CheckedIn),
-
-                    PrizePool = _context.PrizePools
-                            .Where(p =>
-                                p.TournamentId ==
-                                x.TournamentId)
-                            .Select(p =>
-                                (decimal?)p.TotalPrize)
-                            .FirstOrDefault() ?? 0,
-
-                    Currency = _context.PrizePools
-                            .Where(p =>
-                                p.TournamentId ==
-                                x.TournamentId)
-                            .Select(p =>
-                                p.Currency)
-                            .FirstOrDefault() ?? "NGN",
-
-                    PendingPaymentId = x.Payments
-                            .Where(p =>
-                                p.Status ==
-                                    PaymentStatus.Pending &&
-                                p.Type ==
-                                    PaymentType.TournamentEntry)
-                            .OrderByDescending(p =>
-                                p.CreatedDate)
-                            .Select(p =>
-                                (Guid?)p.Id)
-                            .FirstOrDefault()
-                })
+        var registrations = await ProjectMyTournaments(_context.TournamentRegistrations.AsNoTracking()
+                .Where(x => x.Player.UserId == userId).OrderBy(x => x.Tournament.StartDate).ThenBy(x => x.Id))
                 .ToListAsync(cancellationToken);
 
         return Result<IReadOnlyList<MyTournamentDto>>

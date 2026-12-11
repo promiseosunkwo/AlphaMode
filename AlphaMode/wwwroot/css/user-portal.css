@@ -10,3 +10,19 @@
 @media(max-width:1100px){.portal-stats-grid{grid-template-columns:repeat(2,1fr)}.match-card-grid.three,.tournament-browser{grid-template-columns:repeat(2,1fr)}}@media(max-width:850px){.user-sidebar{transform:translateX(-100%);transition:.22s}.user-nav-toggle:checked~.user-sidebar{transform:none}.user-nav-backdrop{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.55)}.user-nav-toggle:checked+.user-nav-backdrop{display:block}.user-portal-main{margin-left:0}.user-menu-button{display:grid;width:38px;height:38px;place-items:center;border:1px solid var(--portal-border);border-radius:10px;cursor:pointer}.user-topbar{padding:0 20px}.user-topbar>div:first-of-type{display:none}.user-portal-content{padding:28px 20px 60px}.portal-dashboard-grid{grid-template-columns:1fr}.profile-page-grid{grid-template-columns:1fr}.profile-hero{grid-template-columns:auto 1fr}.level-progress{grid-column:1/-1}.fixture-row{grid-template-columns:40px 1fr auto}.fixture-time{display:none}}
 @media(max-width:590px){.user-chip div{display:none}.portal-page-header{align-items:flex-start;flex-direction:column}.portal-page-header .portal-button{width:100%}.portal-stats-grid,.match-card-grid,.match-card-grid.three,.tournament-browser{grid-template-columns:1fr}.compact-tournament{grid-template-columns:auto 1fr auto}.compact-tournament>a{grid-column:2}.ranking-hero{grid-template-columns:1fr;gap:18px}.rank-metric{padding:0;border:0}.fixture-summary{align-items:flex-start}.fixture-summary>div{align-items:flex-start}.fixture-row{grid-template-columns:32px 1fr}.fixture-row>.portal-status{grid-column:2}.profile-details dl{grid-template-columns:1fr}.career-grid{grid-template-columns:repeat(2,1fr)}.notification-row{grid-template-columns:auto 1fr}.notification-row>button{grid-column:2}.user-portal-content{padding-inline:14px}.portal-panel{padding:17px}}
 
+
+.portal-paging-filters { flex-wrap: wrap; }
+.portal-paging-filters input,
+.portal-paging-filters select {
+    max-width: 100%;
+    min-height: 2.5rem;
+    padding: .4rem .65rem;
+    border: 1px solid #626673;
+    border-radius: .5rem;
+    background: var(--portal-panel);
+    color: var(--portal-text);
+}
+.portal-paging-filters :is(input, select):focus-visible {
+    outline: 2px solid #b7a2ff;
+    outline-offset: 2px;
+}

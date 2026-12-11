@@ -27,5 +27,8 @@ public sealed class NotificationBroadcastDto
     public string Message { get; init; } = string.Empty;
     public DateTime SentAt { get; init; }
     public int RecipientCount { get; init; }
+    public int UnreadCount { get; init; }
+    internal int TitleLength { get; init; }
+    internal int MessageLength { get; init; }
 }
 

@@ -1,13 +1,13 @@
-@if (TotalPages > 1 || (PageSizeChanged.HasDelegate && TotalItems > 0))
+@if (TotalPages > 1 || (PageSizeChanged.HasDelegate && TotalItems > 0) || UsesRecordPaging)
 {
-    <nav class="public-pagination" aria-label="@AriaLabel">
+    <nav class="public-pagination @(IsAdmin ? "adm-pagination" : IsPortal ? "portal-pagination" : null)" aria-label="@AriaLabel">
         <span>@RangeText</span>
         @if (PageSizeChanged.HasDelegate)
         {
             <label class="pagination-size">
-                <span>Matches per page</span>
+                <span>@(UsesRecordPaging ? "Records per page" : "Matches per page")</span>
                 <select value="@PageSize" disabled="@IsBusy" @onchange="SelectPageSizeAsync">
-                    @foreach (var size in new[] { 10, 20, 50 })
+                    @foreach (var size in PageSizes)
                     {
                         <option value="@size">@size</option>
                     }
@@ -15,10 +15,19 @@
             </label>
         }
         <div>
+            @if (IsPortal && TotalPages > 5)
+            {
+                <button type="button" disabled="@(IsBusy || CurrentPage <= 1)" @onclick="() => SelectPageAsync(1)">First</button>
+            }
             <button type="button" disabled="@(IsBusy || CurrentPage <= 1)" @onclick="() => SelectPageAsync(CurrentPage - 1)">Previous</button>
 
             @foreach (var page in VisiblePages)
             {
+                if (page == 0)
+                {
+                    <span aria-hidden="true">…</span>
+                    continue;
+                }
                 <button type="button" class="@(page == CurrentPage ? "active" : "")"
                         aria-label="@($"Page {page}")"
                         aria-current="@(page == CurrentPage ? "page" : null)" disabled="@IsBusy"
@@ -28,6 +37,10 @@
             }
 
             <button type="button" disabled="@(IsBusy || CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(CurrentPage + 1)">Next</button>
+            @if (IsPortal && TotalPages > 5)
+            {
+                <button type="button" disabled="@(IsBusy || CurrentPage >= TotalPages)" @onclick="() => SelectPageAsync(TotalPages)">Last</button>
+            }
         </div>
     </nav>
 }
@@ -44,21 +57,26 @@
     [Parameter] public EventCallback<int> PageSizeChanged { get; set; }
     [Parameter] public bool IsBusy { get; set; }
 
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public bool IsPortal { get; set; }
+    private bool UsesRecordPaging => IsPortal || IsAdmin;
+    private int[] PageSizes => UsesRecordPaging ? [10, 25, 50] : [10, 20, 50];
+
     private Task SelectPageSizeAsync(ChangeEventArgs args) =>
-        int.TryParse(args.Value?.ToString(), out var size) && size is 10 or 20 or 50
+        int.TryParse(args.Value?.ToString(), out var size) && PageSizes.Contains(size)
             ? PageSizeChanged.InvokeAsync(size) : Task.CompletedTask;
 
     private int TotalPages => PageSize <= 0 ? 0 : (int)Math.Ceiling(TotalItems / (double)PageSize);
     private int FirstItem => TotalItems == 0 ? 0 : ((CurrentPage - 1) * PageSize) + 1;
     private int LastItem => Math.Min(CurrentPage * PageSize, TotalItems);
-    private string RangeText => $"Showing {FirstItem}–{LastItem} of {TotalItems}";
+    private string RangeText => $"Showing {FirstItem}–{LastItem} of {TotalItems}{(UsesRecordPaging ? " records" : "")}";
 
     private string? previousRangeText;
     private string? rangeAnnouncement;
 
     protected override void OnParametersSet()
     {
-        var rangeText = TotalPages > 1 ? RangeText : null;
+        var rangeText = UsesRecordPaging || TotalPages > 1 ? RangeText : null;
         if (rangeText != previousRangeText)
         {
             rangeAnnouncement = previousRangeText is null ? null : rangeText;
@@ -74,8 +92,17 @@
             var start = Math.Max(1, CurrentPage - 2);
             var end = Math.Min(TotalPages, start + 4);
             start = Math.Max(1, end - 4);
-            return Enumerable.Range(start, Math.Max(0, end - start + 1));
+            return UsesRecordPaging && TotalPages > 0 ? AdminPages(start, end) : Enumerable.Range(start, Math.Max(0, end - start + 1));
         }
+    }
+
+    private IEnumerable<int> AdminPages(int start, int end)
+    {
+        if (start > 1) yield return 1;
+        if (start > 2) yield return start == 3 ? 2 : 0;
+        for (var page = start; page <= end; page++) yield return page;
+        if (end < TotalPages - 1) yield return end == TotalPages - 2 ? end + 1 : 0;
+        if (end < TotalPages) yield return TotalPages;
     }
 
     private Task SelectPageAsync(int page) =>

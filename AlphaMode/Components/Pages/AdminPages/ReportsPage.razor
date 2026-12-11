@@ -1,9 +1,383 @@
 @page "/admin/reports"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@implements IDisposable
+@layout AdminLayout
 @using AlphaMode.Components.Layout
 @using AlphaMode.Components.Sections.AdminSectionComponents
-@layout AdminLayout
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Dashboards
+@using AlphaMode.Application.Dashboards.Interfaces
+@using AlphaMode.Application.Games.Interfaces
+@using AlphaMode.Application.Tournaments.Interfaces
+@using AlphaMode.Domain.Enums
+@using AlphaMode.Services
+@inject IServiceScopeFactory ReadScopeFactory
+
 <PageTitle>Reports · AlphaMode Admin</PageTitle>
-<AdminPageHeader Title="Reports & moderation" Description="Review disputes, account reports and operational exceptions from one queue." />
-<section class="adm-stats-grid"><AdminStatCard Label="Open reports" Value="6" Detail="2 high priority" Icon="!" Tone="amber"/><AdminStatCard Label="Resolved this week" Value="31" Detail="Median time: 42 min" Icon="✓" Tone="green"/><AdminStatCard Label="Match disputes" Value="4" Detail="Across 3 tournaments" Icon="⚔" Tone="purple"/></section>
-<section class="adm-panel"><div class="adm-toolbar"><select><option>All report types</option><option>Player conduct</option><option>Match dispute</option></select><select><option>All priorities</option><option>High</option><option>Normal</option></select></div><div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Report</th><th>Submitted by</th><th>Priority</th><th>Age</th><th></th></tr></thead><tbody><tr><td><strong>Match result disputed</strong><small>FIFA Elite Cup · Match #1842</small></td><td>KingPromise</td><td><span class="adm-status suspended">High</span></td><td>34 min</td><td class="adm-row-actions"><button>Review</button></td></tr><tr><td><strong>Unsporting conduct</strong><small>Player report · #1840</small></td><td>PixelRaiders</td><td><span class="adm-status draft">Normal</span></td><td>2 hrs</td><td class="adm-row-actions"><button>Review</button></td></tr></tbody></table></div></section>
+<AdminPageHeader Title="Reports" Description="Review recorded audit activity and calculated tournament statistics." />
+
+<nav class="report-sections" aria-label="Report sections">
+    @foreach (var section in Enum.GetValues<Section>())
+    {
+        <button type="button" class="adm-button @(section == selected ? "primary" : "")"
+                aria-current="@(section == selected ? "true" : null)" @onclick="() => ChangeSectionAsync(section)">
+            @SectionName(section)
+        </button>
+    }
+</nav>
+
+@if (selected == Section.Security)
+{
+    <section class="adm-panel">
+        <EmptyState Title="Security and exception history unavailable"
+                    Message="AlphaMode currently has no persisted security or exception event source for this report." />
+    </section>
+}
+else
+{
+    <section class="adm-panel" aria-busy="@(isLoading ? "true" : "false")">
+        @if (selected == Section.Audit)
+        {
+            <div class="adm-toolbar report-filters">
+                <label>From (UTC)<input type="date" @bind="from" @bind:after="FilterAsync" /></label>
+                <label>Through (UTC)<input type="date" @bind="through" @bind:after="FilterAsync" /></label>
+                <label>Actor ID<input maxlength="450" @bind="actorId" @bind:event="oninput" @bind:after="SearchAsync" /></label>
+                <label>Action<input maxlength="100" @bind="action" @bind:event="oninput" @bind:after="SearchAsync" /></label>
+                <label>Search<input maxlength="150" @bind="search" @bind:event="oninput" @bind:after="SearchAsync" /></label>
+                <label>Tournament
+                    <select @bind="auditTournament" @bind:after="FilterAsync">
+                        <option value="">All tournaments</option>
+                        @foreach (var option in tournaments)
+                        {
+                            <option value="@option.Id">@option.Name</option>
+                        }
+                    </select>
+                </label>
+            </div>
+        }
+        else
+        {
+            <div class="adm-toolbar report-filters">
+                <label>Tournament
+                    <select @bind="operationsTournament" @bind:after="FilterAsync">
+                        <option value="">All tournaments</option>
+                        @foreach (var option in tournaments)
+                        {
+                            <option value="@option.Id">@option.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>Game
+                    <select @bind="game" @bind:after="FilterAsync">
+                        <option value="">All games</option>
+                        @foreach (var option in games)
+                        {
+                            <option value="@option.Id">@option.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>Lifecycle
+                    <select @bind="status" @bind:after="FilterAsync">
+                        <option value="">All statuses</option>
+                        @foreach (var option in Enum.GetValues<TournamentStatus>())
+                        {
+                            <option value="@option">@option</option>
+                        }
+                    </select>
+                </label>
+            </div>
+        }
+
+        @if (error is not null)
+        {
+            <ErrorState Message="@error" OnRetry="ReloadAsync" />
+        }
+        <RefreshStatus IsRefreshing="@(isLoading && (selected == Section.Audit ? audits is not null : operations is not null))" />
+        @if (isLoading && (selected == Section.Audit ? audits is null : operations is null))
+        {
+            <PortalSkeleton Label="Loading reports" Rows="5" Columns="5" />
+        }
+        else if (selected == Section.Audit && audits is { } audit)
+        {
+            @if (audit.TotalCount == 0)
+            {
+                <EmptyState Title="No matching audit records" Message="Try a wider date range or clear a filter." />
+            }
+            else
+            {
+                <div class="adm-table-wrap">
+                    <table class="adm-table">
+                        <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Action</th><th scope="col">Resource</th><th scope="col">Actor ID</th><th scope="col">Tournament</th><th scope="col">Details</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in audit.Items)
+                            {
+                                <tr><td>@FormatTimestamp(row.Timestamp)</td><td>@row.Action</td><td>@row.Entity</td>
+                                    <td>@(row.ActorId ?? "Unrecorded")</td><td>@TournamentName(row.TournamentId)</td>
+                                    <td><button type="button" class="adm-button" aria-label="@($"View details for {row.Action} at {FormatTimestamp(row.Timestamp)} UTC")"
+                                                @onclick="() => ViewDetailAsync(row.Id)">View details</button></td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <Pagination IsAdmin="true" CurrentPage="audit.Page" PageSize="pageSize" TotalItems="audit.TotalCount"
+                        CurrentPageChanged="ChangePageAsync" PageSizeChanged="ChangeSizeAsync" IsBusy="isLoading" AriaLabel="Audit log pages" />
+        }
+        else if (selected == Section.Operations && operations is { } report)
+        {
+            <div class="adm-stats-grid report-stats">
+                <AdminStatCard Label="Tournaments" Value="@report.Tournaments.TotalCount.ToString()" Detail="Within current filters" Icon="T" Tone="purple" />
+                <AdminStatCard Label="Completed tournaments" Value="@report.CompletedTournaments.ToString()" Detail="Current lifecycle status" Icon="✓" Tone="green" />
+                <AdminStatCard Label="Registrations" Value="@report.RegistrationCount.ToString()" Detail="All recorded registration rows" Icon="R" Tone="purple" />
+                <AdminStatCard Label="Check-ins" Value="@report.CheckInCount.ToString()" Detail="Registrations with a check-in timestamp" Icon="✓" Tone="green" />
+            </div>
+            @if (report.Tournaments.TotalCount == 0)
+            {
+                <EmptyState Title="No matching tournaments" Message="Change the tournament, game, or lifecycle filter." />
+            }
+            else
+            {
+                <h2>Tournament activity</h2>
+                <p>Stage match counts include all recorded matches. Completed counts use the current match status.</p>
+                <div class="adm-table-wrap">
+                    <table class="adm-table">
+                        <thead><tr><th scope="col">Tournament</th><th scope="col">Game</th><th scope="col">Lifecycle</th><th scope="col">Registrations</th><th scope="col">Check-ins</th><th scope="col">Qualification completed / total</th><th scope="col">Championship completed / total</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in report.Tournaments.Items)
+                            {
+                                <tr><td>@row.Tournament</td><td>@row.Game</td><td><span class="adm-status @row.Status.ToString().ToLowerInvariant()">@row.Status</span></td>
+                                    <td>@row.Registrations</td><td>@row.CheckIns</td><td>@row.QualificationCompleted / @row.QualificationMatches</td>
+                                    <td>@row.ChampionshipCompleted / @row.ChampionshipMatches</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <Pagination IsAdmin="true" CurrentPage="report.Tournaments.Page" PageSize="pageSize" TotalItems="report.Tournaments.TotalCount"
+                        CurrentPageChanged="ChangePageAsync" PageSizeChanged="ChangeSizeAsync" IsBusy="isLoading" AriaLabel="Tournament report pages" />
+
+            @if (report.Games.TotalCount > 0)
+            {
+                <h2>Game participation</h2>
+                <p>Unique registered players per game, excluding withdrawn, cancelled, and disqualified registrations.</p>
+                <div class="adm-table-wrap">
+                    <table class="adm-table">
+                        <thead><tr><th scope="col">Game</th><th scope="col">Unique players</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in report.Games.Items)
+                            {
+                                <tr><td>@row.Name</td><td>@row.Players</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <Pagination IsAdmin="true" CurrentPage="report.Games.Page" PageSize="pageSize" TotalItems="report.Games.TotalCount"
+                            CurrentPageChanged="ChangeGamePageAsync" PageSizeChanged="ChangeSizeAsync" IsBusy="isLoading" AriaLabel="Game participation pages" />
+            }
+
+            <h2>Prize-pool summary</h2>
+            @if (report.Prizes.Count == 0)
+            {
+                <p>No prize pools are configured for the selected tournaments.</p>
+            }
+            else
+            {
+                <div class="adm-table-wrap">
+                    <table class="adm-table">
+                        <thead><tr><th scope="col">Currency</th><th scope="col">Configured pool total</th><th scope="col">Allocated to prize positions</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in report.Prizes)
+                            {
+                                <tr><td>@row.Currency</td><td>@row.Configured.ToString("N2")</td><td>@row.Allocated.ToString("N2")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    </section>
+}
+
+<AdminModal IsOpen="detailOpen" TournamentStyle="true" Title="Audit record" OnClose="CloseDetail">
+    <ChildContent>
+        @if (detailBusy)
+        {
+            <p role="status">Loading audit record…</p>
+        }
+        else if (detail is { } record)
+        {
+            <dl class="audit-detail">
+                <dt>Record ID</dt><dd>@record.Entry.Id</dd>
+                <dt>Time (UTC)</dt><dd>@FormatTimestamp(record.Entry.Timestamp)</dd>
+                <dt>Action</dt><dd>@record.Entry.Action</dd>
+                <dt>Resource</dt><dd>@record.Entry.Entity</dd>
+                <dt>Resource ID</dt><dd>@(record.Entry.EntityId ?? "Unrecorded")</dd>
+                <dt>Actor ID</dt><dd>@(record.Entry.ActorId ?? "Unrecorded")</dd>
+                <dt>Tournament</dt><dd>@TournamentName(record.Entry.TournamentId)</dd>
+                @foreach (var field in record.Fields)
+                {
+                    <dt>@field.Key</dt><dd>@field.Value</dd>
+                }
+            </dl>
+        }
+        else
+        {
+            <p role="alert">The audit record could not be loaded.</p>
+        }
+    </ChildContent>
+</AdminModal>
+
+@code {
+    private enum Section { Audit, Operations, Security }
+    private Section selected;
+    private readonly AdminRead reads = new();
+    private readonly AdminRead detailReads = new();
+    private IReadOnlyList<AdminLookupOption> tournaments = [];
+    private IReadOnlyList<AdminLookupOption> games = [];
+    private bool hasOptions;
+    private bool isLoading = true;
+    private string? error;
+    private PagedResult<AuditRow>? audits;
+    private OperationsReport? operations;
+    private int page = 1;
+    private int gamePage = 1;
+    private int pageSize = AdminPaging.DefaultPageSize;
+    private DateTime? from;
+    private DateTime? through;
+    private string? actorId;
+    private string? action;
+    private string? search;
+    private Guid? auditTournament;
+    private Guid? operationsTournament;
+    private Guid? game;
+    private TournamentStatus? status;
+    private bool detailOpen;
+    private bool detailBusy;
+    private AuditDetail? detail;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        reads.Dispose();
+        detailReads.Dispose();
+    }
+
+    private static string SectionName(Section section) => section switch
+    {
+        Section.Audit => "Audit Logs",
+        Section.Operations => "Operational Reports",
+        _ => "Security and Exceptions"
+    };
+
+    private static string FormatTimestamp(DateTime date) => date.ToString("yyyy-MM-dd HH:mm:ss");
+    private string TournamentName(Guid? id) => id.HasValue
+        ? tournaments.FirstOrDefault(x => x.Id == id)?.Name ?? id.Value.ToString()
+        : "Unresolved";
+
+    private Task ReloadAsync() => LoadAsync();
+    private Task ChangePageAsync(int value) { page = value; return LoadAsync(); }
+    private Task ChangeGamePageAsync(int value) { gamePage = value; return LoadAsync(); }
+    private Task ChangeSizeAsync(int value) { pageSize = value; return FilterAsync(); }
+    private Task FilterAsync() { page = gamePage = 1; return LoadAsync(); }
+    private Task SearchAsync() { page = 1; return LoadAsync(debounce: true); }
+
+    private Task ChangeSectionAsync(Section section)
+    {
+        selected = section;
+        CloseDetail();
+        if (section != Section.Security) return FilterAsync();
+        reads.Dispose();
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadAsync(bool debounce = false)
+    {
+        var token = reads.Begin();
+        var section = selected;
+        isLoading = true;
+        error = null;
+        try
+        {
+            if (debounce) await Task.Delay(300, token);
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            if (!hasOptions)
+            {
+                var tournamentOptions = await services.GetRequiredService<ITournamentService>().GetAdminOptionsAsync(includeHidden: true, cancellationToken: token);
+                var gameOptions = await services.GetRequiredService<IGameService>().GetAdminOptionsAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (!tournamentOptions.Succeeded || !gameOptions.Succeeded)
+                {
+                    error = "Report filters could not be loaded.";
+                    return;
+                }
+                tournaments = tournamentOptions.Value ?? [];
+                games = gameOptions.Value ?? [];
+                hasOptions = true;
+            }
+
+            var query = services.GetRequiredService<IAdminReportsQuery>();
+            if (section == Section.Audit)
+            {
+                var result = await query.GetAuditAsync(new(page, pageSize, search), new(from, through, actorId, action, auditTournament), token);
+                token.ThrowIfCancellationRequested();
+                audits = result.Value;
+                page = audits?.Page ?? page;
+                error = result.Error;
+            }
+            else
+            {
+                var result = await query.GetOperationsAsync(new(page, pageSize), gamePage, new(operationsTournament, game, status), token);
+                token.ThrowIfCancellationRequested();
+                operations = result.Value;
+                page = operations?.Tournaments.Page ?? page;
+                gamePage = operations?.Games.Page ?? gamePage;
+                error = result.Error;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested) error = "The report could not be loaded.";
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) isLoading = false;
+        }
+    }
+
+    private async Task ViewDetailAsync(Guid id)
+    {
+        var token = detailReads.Begin();
+        detail = null;
+        detailOpen = detailBusy = true;
+        try
+        {
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IAdminReportsQuery>().GetAuditDetailAsync(id, token);
+            if (!token.IsCancellationRequested) detail = result.Value;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested) detail = null;
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) detailBusy = false;
+        }
+    }
+
+    private void CloseDetail()
+    {
+        detailReads.Dispose();
+        detailOpen = false;
+    }
+}

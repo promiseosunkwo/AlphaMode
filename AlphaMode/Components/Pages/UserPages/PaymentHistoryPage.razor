@@ -1,6 +1,9 @@
-﻿@page "/dashboard/payments"
+@page "/dashboard/payments"
 @layout AlphaMode.Components.Layout.UserLayout
 @rendermode InteractiveServer
+@implements IDisposable
+@using AlphaMode.Application.Common.Models
+@inject IServiceScopeFactory ReadScopeFactory
 
 @using System.Security.Claims
 @using AlphaMode.Application.Payments.DTOs
@@ -9,7 +12,6 @@
 @using AlphaMode.Components.Sections.UserSectionComponents
 @using AlphaMode.Services
 
-@inject IPaymentService PaymentService
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager Navigation
 @inject ToastService Toast
@@ -17,7 +19,7 @@
 <PageTitle>Payments | AlphaMode</PageTitle>
 
 <PortalPageHeader Eyebrow="Billing"
-                  Title="Payments"
+                  Title="Payment history"
                   Description="View your tournament entry payments and transaction history." />
 
 
@@ -29,7 +31,7 @@ else if (loadError is not null)
 {
     <ErrorState Message="@loadError" OnRetry="LoadPaymentsAsync" />
 }
-else if (!payments.Any())
+else if (!payments.Items.Any())
 {
     <div class="portal-empty-state">
 
@@ -45,55 +47,59 @@ else
 {
     <div class="portal-table-wrap">
 
-        <table class="portal-table payment-table">
+        <table class="portal-table payment-table" role="table" aria-label="Payment history">
 
-            <thead>
-                <tr>
-                    <th>Tournament</th>
-                    <th>Reference</th>
-                    <th>Amount</th>
-                    <th>Date</th>
-                    <th>Status</th>
-                    <th class="action-column"></th>
+            <thead role="rowgroup">
+                <tr role="row">
+                    <th scope="col">Tournament</th>
+                    <th scope="col">Reference</th>
+                    <th scope="col">Amount</th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="action-column">Action</th>
                 </tr>
             </thead>
 
-            <tbody>
+            <tbody role="rowgroup">
 
-                @foreach (var payment in payments)
+                @foreach (var payment in payments.Items)
                 {
-                    <tr>
+                    <tr role="row">
 
-                        <td>
+                        <td role="cell">
                             <div class="tournament-cell">
                                 <strong>@payment.TournamentName</strong>
                                 <small>@payment.GameName</small>
                             </div>
                         </td>
 
-                        <td>
+                        <td role="cell">
+                            <span class="payment-label" aria-hidden="true">Reference</span>
                             <span class="payment-reference">
                                 @payment.TransactionReference
                             </span>
                         </td>
 
-                        <td>
+                        <td role="cell">
+                            <span class="payment-label" aria-hidden="true">Amount</span>
                             <strong class="payment-amount">
-                                @FormatMoney(payment.Amount, payment.Currency)
+                                @payment.Amount.ToString("N2") @payment.Currency
                             </strong>
                         </td>
 
-                        <td>
-                            @payment.CreatedDate.ToLocalTime().ToString("dd MMM yyyy")
+                        <td role="cell">
+                            <span class="payment-label" aria-hidden="true">Date</span>
+                            <time datetime="@payment.CreatedDate.ToString("O")">@payment.CreatedDate.ToLocalTime().ToString("dd MMM yyyy")</time>
                         </td>
 
-                        <td>
+                        <td role="cell">
+                            <span class="payment-label" aria-hidden="true">Status</span>
                             <span class="@GetStatusClass(payment.Status)">
                                 @payment.Status
                             </span>
                         </td>
 
-                        <td class="payment-action">
+                        <td role="cell" class="payment-action">
 
                             @if (payment.Status == PaymentStatus.Pending && payment.TournamentRegistrationId.HasValue)
                             {
@@ -117,9 +123,25 @@ else
 }
 
 
+@if (hasLoadedResults)
+{
+    <Pagination IsPortal="true" CurrentPage="payments.Page" CurrentPageChanged="ChangePageAsync"
+                PageSize="pageSize" PageSizeChanged="ChangeSizeAsync" TotalItems="payments.TotalCount"
+                IsBusy="isLoading" AriaLabel="Payment history pages" />
+}
+
 @code {
 
-    private List<PlayerPaymentDto> payments = new();
+    private PagedResult<PlayerPaymentDto> payments = new();
+    private readonly ReadVersion reads = new();
+    private int page = 1;
+    private int pageSize = PortalPaging.DefaultSize;
+
+    public void Dispose() => reads.Cancel();
+    private Task ChangePageAsync(int value) { page = value; return LoadPaymentsAsync(); }
+    private Task ChangeSizeAsync(int value) { pageSize = value; return ResetPageAsync(); }
+    private Task ResetPageAsync() { page = 1; return LoadPaymentsAsync(); }
+    private bool hasLoadedResults;
 
     private bool isLoading = true;
     private string? loadError;
@@ -135,41 +157,41 @@ else
 
     private async Task LoadPaymentsAsync()
     {
+        var token = reads.BeginCancelable();
         isLoading = true;
         loadError = null;
         try
         {
             var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
-
             var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier);
-
             if (string.IsNullOrWhiteSpace(userId))
             {
                 loadError = "Your account could not be identified.";
                 return;
             }
-
-            var result = await PaymentService.GetPlayerPaymentsAsync(userId);
-
+            await using var scope = ReadScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IPaymentService>()
+                .GetPlayerPaymentPageAsync(userId, page, pageSize, token);
+            token.ThrowIfCancellationRequested();
             if (!result.Succeeded || result.Value is null)
             {
-                loadError = "Unable to load payments.";
+                loadError = result.Error ?? "Unable to load payments.";
                 return;
             }
-
-            payments = result.Value.ToList();
+            payments = result.Value;
+            page = payments.Page;
+            hasLoadedResults = true;
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
         {
-            Console.WriteLine(ex);
-            loadError = "Unable to load payments.";
+            if (!token.IsCancellationRequested) loadError = "Unable to load payments.";
         }
         finally
         {
-            isLoading = false;
+            if (!token.IsCancellationRequested) isLoading = false;
         }
     }
-
 
     private void ContinuePayment(PlayerPaymentDto payment)
     {
@@ -197,14 +219,4 @@ else
     }
 
 
-    private static string FormatMoney(decimal amount, string currency)
-    {
-        return currency.ToUpperInvariant() switch
-        {
-            "NGN" => $"₦{amount:N0}",
-            "GBP" => $"£{amount:N2}",
-            "USD" => $"${amount:N2}",
-            "EUR" => $"€{amount:N2}", _ => $"{currency} {amount:N2}"
-        };
-    }
 }
