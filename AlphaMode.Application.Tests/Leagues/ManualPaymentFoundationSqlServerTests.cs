@@ -62,6 +62,13 @@ public sealed partial class LeagueSchemaSqlServerTests
             var second = accounts.Single(x => x.Details.Nickname == "Second");
             Assert.Equal("•••• 7890", first.MaskedAccount);
             var settings = new ManualTournamentSettingsInput(first.RevisionId, 24, 24, "Use the checkout reference.");
+            var unused = accounts.Single(x => x.Details.Nickname == "Other bank");
+            Assert.False((await denied.DeleteUnusedAccountAsync(unused.Id, unused.RevisionId, "Unauthorized")).Succeeded);
+            Assert.False((await service.DeleteUnusedAccountAsync(unused.Id, unused.RevisionId, "")).Succeeded);
+            Assert.True((await service.DeleteUnusedAccountAsync(unused.Id, unused.RevisionId, "Unused")).Succeeded);
+            Assert.False(await db.ReceivingBankAccounts.AnyAsync(x => x.Id == unused.Id));
+            Assert.False(await db.ReceivingBankAccountRevisions.AnyAsync(x => x.ReceivingBankAccountId == unused.Id));
+            Assert.True(await db.AuditLogs.AnyAsync(x => x.EntityId == unused.Id.ToString() && x.Action == "ReceivingAccountDeleted"));
 
             Assert.False((await service.SaveTournamentAsync(paid.Id, settings)).Succeeded);
             Assert.False((await service.SetStatusAsync(first.Id, first.RevisionId, ReceivingBankAccountStatus.Active, "Activate")).Succeeded);
@@ -74,6 +81,11 @@ public sealed partial class LeagueSchemaSqlServerTests
             Assert.False((await service.SaveTournamentAsync(free.Id, settings)).Succeeded);
             Assert.True((await service.SaveTournamentAsync(paid.Id, settings)).Succeeded);
             Assert.True((await service.SaveTournamentAsync(other.Id, settings with { AccountRevisionId = second.RevisionId })).Succeeded);
+            Assert.True((await service.SetStatusAsync(first.Id, first.RevisionId, ReceivingBankAccountStatus.Disabled, "Temporarily disable")).Succeeded);
+            Assert.False((await service.DeleteUnusedAccountAsync(first.Id, first.RevisionId, "Previously used")).Succeeded);
+            Assert.DoesNotContain((await service.GetTournamentAsync(paid.Id)).Value!.EligibleAccounts, x => x.Id == first.Id);
+            Assert.True((await service.SetStatusAsync(first.Id, first.RevisionId, ReceivingBankAccountStatus.Active, "Reactivate verified account")).Succeeded);
+            Assert.Contains((await service.GetTournamentAsync(paid.Id)).Value!.EligibleAccounts, x => x.Id == first.Id);
             Assert.False((await service.SetStatusAsync(first.Id, first.RevisionId, ReceivingBankAccountStatus.Archived, "Still assigned")).Succeeded);
             Assert.Equal(first.RevisionId, (await service.GetTournamentAsync(paid.Id)).Value!.Settings!.AccountRevisionId);
             Assert.Equal(second.RevisionId, (await service.GetTournamentAsync(other.Id)).Value!.Settings!.AccountRevisionId);

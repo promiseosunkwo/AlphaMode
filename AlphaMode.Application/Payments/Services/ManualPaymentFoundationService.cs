@@ -137,6 +137,29 @@ public sealed class ManualPaymentFoundationService(IApplicationDbContext db, IMa
         return await SaveAsync(token);
     }
 
+    public async Task<Result> DeleteUnusedAccountAsync(Guid accountId, Guid expectedRevisionId, string? reason,
+        CancellationToken token = default)
+    {
+        var actor = await Actor(ManualPaymentPermission.ManageAccounts);
+        if (actor is null) return Result.Failure("Access denied.");
+        if (!ValidReason(reason)) return Result.Failure("Enter a change reason of up to 500 characters.");
+        var pair = await CurrentAsync(accountId, expectedRevisionId, token);
+        if (pair is null) return Stale();
+
+        var (account, revision) = pair.Value;
+        if (account.Status != ReceivingBankAccountStatus.Disabled || account.CurrentRevision != 1 ||
+            await db.ReceivingBankAccountVerifications.AnyAsync(x => x.ReceivingBankAccountRevisionId == revision.Id, token) ||
+            await db.TournamentManualPaymentSettings.AnyAsync(x => x.ReceivingBankAccountId == account.Id, token) ||
+            await db.ManualPaymentRequests.AnyAsync(x => x.ReceivingBankAccountId == account.Id, token))
+            return Result.Failure("Only unused, unverified accounts with a single revision can be deleted. Deactivate accounts with history.");
+
+        // The account rowversion and restrictive foreign keys protect against concurrent verification or assignment.
+        db.ReceivingBankAccountRevisions.Remove(revision);
+        db.ReceivingBankAccounts.Remove(account);
+        Audit("ReceivingAccountDeleted", account.Id, actor, reason!.Trim(), revision.Id);
+        return await SaveAsync(token);
+    }
+
     public async Task<Result> SetStatusAsync(Guid accountId, Guid expectedRevisionId, ReceivingBankAccountStatus status, string? reason,
         CancellationToken token = default)
     {

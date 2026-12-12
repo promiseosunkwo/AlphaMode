@@ -29,6 +29,7 @@ public interface IManualPaymentFoundationService
     Task<Result> AddAccountAsync(BankAccountInput input, string? reason, CancellationToken token = default);
     Task<Result> EditAccountAsync(Guid accountId, Guid expectedRevisionId, BankAccountDetails input, string? reason, CancellationToken token = default);
     Task<Result> VerifyAsync(Guid accountId, Guid expectedRevisionId, string? accountNumber, string? bankInstitutionCode, string? method, string? evidenceReference, string? reason, CancellationToken token = default);
+    Task<Result> DeleteUnusedAccountAsync(Guid accountId, Guid expectedRevisionId, string? reason, CancellationToken token = default);
     Task<Result> SetStatusAsync(Guid accountId, Guid expectedRevisionId, ReceivingBankAccountStatus status, string? reason, CancellationToken token = default);
     Task<Result<ManualTournamentSettingsView>> GetTournamentAsync(Guid tournamentId, CancellationToken token = default);
     Task<Result> SaveTournamentAsync(Guid tournamentId, ManualTournamentSettingsInput? input, CancellationToken token = default);

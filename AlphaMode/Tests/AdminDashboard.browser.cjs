@@ -233,6 +233,38 @@ async function verify() {
                 await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
                 assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Reconciliation overflows at ' + width);
             }
+            await navigate('/admin/bank-accounts');
+            await waitPath('/admin/bank-accounts');
+            const bankPageTimeOrigin = await evaluate('performance.timeOrigin');
+            await click('Add account');
+            await until(() => contains('Add receiving account'), 'Add account form did not open');
+            assert.equal(await evaluate("document.querySelector('section[aria-label=\"Account action\"] form').checkValidity()"), false);
+            const setBankField = (label, value, event = 'change') => evaluate(`(() => {
+                const field = [...document.querySelectorAll('section[aria-label="Account action"] label')]
+                    .find(item => item.textContent.trim() === ${JSON.stringify(label)}).querySelector('input');
+                field.value = ${JSON.stringify(value)};
+                field.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
+            })()`);
+            await setBankField('Nickname', 'Browser unused account');
+            await setBankField('Bank name', 'Browser Test Bank');
+            await setBankField('NIP institution code', '000199');
+            await setBankField('Account holder', 'Browser Test Holder');
+            await setBankField('Account number', '1122334455');
+            await setBankField('Reason', 'Created in browser regression', 'input');
+            await click('Create account');
+            await until(() => contains('Account created.'), 'Bank account did not submit with Reason entered last');
+            assert.equal(await contains('Browser unused account'), true);
+            assert.equal(await contains('1122334455'), false);
+            await evaluate(`[...document.querySelectorAll('tbody tr')].find(row => row.innerText.includes('Browser unused account'))
+                .querySelector('button:last-child').click()`);
+            await click('Delete unused account');
+            await setBankField('Reason', 'Delete unused browser fixture', 'input');
+            await click('Confirm');
+            await until(() => contains('Unused account deleted.'), 'Unused account was not deleted');
+            assert.equal(await contains('Browser unused account'), false);
+            assert.equal(await evaluate('performance.timeOrigin'), bankPageTimeOrigin, 'Bank management triggered a full reload');
+            await navigate(path);
+            await until(() => contains('reconciliation-browser'), 'Reconciliation list did not reload');
             await click('Review');
             await until(() => evaluate("!!document.getElementById('reconciliation-reason')"), 'Case review did not open');
             assert.equal(await contains('1234567890'), false);
@@ -280,6 +312,16 @@ async function verify() {
             for (const width of [1440, 1024, 768, 390]) {
                 await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
                 assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Payment history overflows at ' + width);
+                assert.equal(await evaluate(`(() => {
+                    const style = getComputedStyle(document.querySelector('.portal-table-wrap'));
+                    const probe = document.createElement('div');
+                    probe.style.background = 'var(--portal-panel)';
+                    document.querySelector('.user-portal-content').append(probe);
+                    const matches = style.backgroundColor === getComputedStyle(probe).backgroundColor
+                        && style.backgroundColor !== 'rgb(255, 255, 255)';
+                    probe.remove();
+                    return matches;
+                })()`), true, 'Payment history panel does not match the portal theme at ' + width);
             }
             await navigate(transferPath);
             await until(() => contains('Original verified credit') , 'Player transfer did not preserve the verified credit');

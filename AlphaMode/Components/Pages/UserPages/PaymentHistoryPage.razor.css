@@ -1,31 +1,33 @@
 .portal-table-wrap {
     min-width: 0;
     border-radius: 1rem;
-    background: #fff;
-    color: #172033;
+    background: var(--portal-panel);
+    color: var(--portal-text);
 }
 
 .payment-table { width: 100%; border-collapse: collapse; }
-.payment-table th, .payment-table td { padding: .8rem 1rem; text-align: left; border-bottom: 1px solid #dce2ec; }
-.payment-table th { background: #f1f4f9; color: #36445b; }
+.payment-table th, .payment-table td { padding: .8rem 1rem; text-align: left; border-bottom: 1px solid var(--portal-border); }
+.payment-table th { background: var(--portal-panel-soft); color: var(--portal-text); }
 .tournament-cell { display: grid; gap: .25rem; }
-.tournament-cell small { color: #4b5b71; }
-.payment-reference { color: #36445b; overflow-wrap: anywhere; }
+.tournament-cell small { color: var(--portal-muted); }
+.payment-reference { color: var(--portal-text); overflow-wrap: anywhere; }
 .payment-amount, time { font-variant-numeric: tabular-nums; }
 .payment-table .portal-status { color: #374151; background: #edf0f5; }
 .payment-table .portal-status.open { color: #166534; background: #dcfce7; }
 .payment-table .portal-status.pending { color: #854d0e; background: #fef3c7; }
 .payment-table .portal-status.danger { color: #991b1b; background: #fee2e2; }
-.payment-table button:focus-visible { outline: 2px solid #51349a; outline-offset: 3px; }
+.payment-table :is(a, button):focus-visible { outline: 2px solid var(--portal-purple); outline-offset: 3px; }
 .payment-label { display: none; }
+.payment-table td > small { display: block; color: var(--portal-muted); }
+.payment-table .portal-status { white-space: normal; }
 
 @media (max-width: 1100px) {
     .payment-table { display: grid; }
     .payment-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    .payment-table tbody { display: grid; gap: .75rem; padding: .75rem; background: var(--portal-bg); }
-    .payment-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid #dce2ec; border-radius: .75rem; background: #fff; }
-    .payment-table td { min-width: 0; border: 0; padding: .5rem .75rem; }
+    .payment-table tbody { display: grid; gap: .75rem; background: var(--portal-bg); }
+    .payment-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--portal-border); border-radius: .75rem; background: var(--portal-panel); }
+    .payment-table td { min-width: 0; overflow-wrap: anywhere; border: 0; padding: .5rem .75rem; }
     .payment-table td:first-child, .payment-table td:last-child { grid-column: 1 / -1; }
     .payment-table td:last-child:empty { display: none; }
-    .payment-label { display: block; color: #4b5b71; font-size: .8rem; }
+    .payment-label { display: block; color: var(--portal-muted); font-size: .8rem; }
 }

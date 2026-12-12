@@ -88,38 +88,44 @@
 {
     <section class="adm-panel" aria-label="Account action">
         <h2>@Heading</h2>
-        @if (mode is ActionMode.Add or ActionMode.Edit)
-        {
+        <form @key="mode" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            @if (mode is ActionMode.Add or ActionMode.Edit)
+            {
+                <div class="adm-form-grid">
+                    <label>Nickname <input @bind="nickname" maxlength="80" required disabled="@busy" /></label>
+                    <label>Bank name <input @bind="bankName" maxlength="120" required disabled="@busy" /></label>
+                    <label>NIP institution code <input @bind="bankCode" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" disabled="@(busy || mode == ActionMode.Edit)" required /></label>
+                    <label>Account holder <input @bind="holder" maxlength="150" required disabled="@busy" /></label>
+                    <label>Currency <input @bind="currency" maxlength="3" pattern="[A-Za-z]{3}" required disabled="@busy" /></label>
+                    @if (mode == ActionMode.Add)
+                    {
+                        <label>Account number <input @bind="number" inputmode="numeric" maxlength="40" required autocomplete="off" disabled="@busy" /></label>
+                    }
+                    else
+                    {
+                        <p>Add a new receiving account when the physical bank account changes. Changes to displayed bank details require verification again.</p>
+                    }
+                </div>
+            }
+            else if (mode == ActionMode.Verify)
+            {
+                <div class="adm-form-grid">
+                    <label>Account number confirmed with the bank <input @bind="confirmedNumber" inputmode="numeric" maxlength="40" required autocomplete="off" disabled="@busy" /></label>
+                    <label>NIP institution code confirmed with the bank <input @bind="confirmedCode" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" disabled="@busy" required /></label>
+                    <label>Independent verification method <input @bind="method" maxlength="300" required disabled="@busy" /></label>
+                    <label>Restricted evidence reference <input @bind="evidence" maxlength="200" disabled="@busy" /></label>
+                </div>
+            }
+            @if (mode == ActionMode.Delete)
+            {
+                <p>Permanently remove this unused account. Its audit entries will be retained.</p>
+            }
             <div class="adm-form-grid">
-                <label>Nickname <input @bind="nickname" maxlength="80" disabled="@busy" /></label>
-                <label>Bank name <input @bind="bankName" maxlength="120" disabled="@busy" /></label>
-                <label>NIP institution code <input @bind="bankCode" inputmode="numeric" maxlength="6" disabled="@(busy || mode == ActionMode.Edit)" required /></label>
-                <label>Account holder <input @bind="holder" maxlength="150" disabled="@busy" /></label>
-                <label>Currency <input @bind="currency" maxlength="3" disabled="@busy" /></label>
-                @if (mode == ActionMode.Add)
-                {
-                    <label>Account number <input @bind="number" inputmode="numeric" maxlength="40" autocomplete="off" disabled="@busy" /></label>
-                }
-                else
-                {
-                    <p>Add a new receiving account when the physical bank account changes. Changes to displayed bank details require verification again.</p>
-                }
+                <label>Reason <input @bind="reason" @bind:event="oninput" maxlength="500" required disabled="@busy" /></label>
             </div>
-        }
-        else if (mode == ActionMode.Verify)
-        {
-            <div class="adm-form-grid">
-                <label>Account number confirmed with the bank <input @bind="confirmedNumber" inputmode="numeric" maxlength="40" autocomplete="off" disabled="@busy" /></label>
-                <label>NIP institution code confirmed with the bank <input @bind="confirmedCode" inputmode="numeric" maxlength="6" disabled="@busy" required /></label>
-                <label>Independent verification method <input @bind="method" maxlength="300" disabled="@busy" /></label>
-                <label>Restricted evidence reference <input @bind="evidence" maxlength="200" disabled="@busy" /></label>
-            </div>
-        }
-        <div class="adm-form-grid">
-            <label>Reason <input @bind="reason" maxlength="500" disabled="@busy" /></label>
-        </div>
-        <button type="button" class="adm-button primary" disabled="@(busy || string.IsNullOrWhiteSpace(reason))" @onclick="SaveAsync">Confirm</button>
-        <button type="button" class="adm-button secondary" disabled="@busy" @onclick="Cancel">Cancel</button>
+            <button type="submit" class="adm-button primary" disabled="@busy">@(mode == ActionMode.Add ? "Create account" : "Confirm")</button>
+            <button type="button" class="adm-button secondary" disabled="@busy" @onclick="Cancel">Cancel</button>
+        </form>
 
         @if (current is not null)
         {
@@ -130,20 +136,24 @@
                 }
                 else if (current.Status == ReceivingBankAccountStatus.Disabled)
                 {
-                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Activate)">Activate</button>
+                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Activate)">Reactivate</button>
                 }
                 @if (current.Status == ReceivingBankAccountStatus.Active)
                 {
-                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Disable)">Disable</button>
+                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Disable)">Deactivate</button>
                 }
                 <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Archive)">Archive</button>
+                @if (current is { Status: ReceivingBankAccountStatus.Disabled, RevisionNumber: 1, VerifiedAtUtc: null } && current.Tournaments.Count == 0)
+                {
+                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Delete)">Delete unused account</button>
+                }
             </div>
         }
     </section>
 }
 
 @code {
-    private enum ActionMode { None, Add, Edit, Verify, Activate, Disable, Archive }
+    private enum ActionMode { None, Add, Edit, Verify, Activate, Disable, Archive, Delete }
     private ActionMode mode;
     private IReadOnlyList<BankAccountSummary> accounts = [];
     private BankAccountSummary? current;
@@ -184,6 +194,7 @@
     private static string ActionLabel(string action) => action switch
     {
         "ReceivingAccountAdded" => "Account added",
+        "ReceivingAccountDeleted" => "Unused account deleted",
         "ReceivingAccountEdited" => "Account edited",
         "ReceivingAccountVerified" => "Revision verified",
         "ReceivingAccountStatusChanged" => "Status changed",
@@ -251,6 +262,7 @@
                 ActionMode.Add => await service.AddAccountAsync(new(details, number), reason),
                 ActionMode.Edit => await service.EditAccountAsync(current!.Id, current.RevisionId, details, reason),
                 ActionMode.Verify => await service.VerifyAsync(current!.Id, current.RevisionId, confirmedNumber, confirmedCode, method, evidence, reason),
+                ActionMode.Delete => await service.DeleteUnusedAccountAsync(current!.Id, current.RevisionId, reason),
                 _ => await service.SetStatusAsync(current!.Id, current.RevisionId, mode switch
                 {
                     ActionMode.Activate => ReceivingBankAccountStatus.Active,
@@ -259,8 +271,16 @@
                 }, reason)
             };
             if (!result.Succeeded) { error = result.Error; return; }
+            var saved = mode;
             Cancel();
-            notice = "Account change saved.";
+            notice = saved switch
+            {
+                ActionMode.Add => "Account created. Verify it before activation.",
+                ActionMode.Delete => "Unused account deleted.",
+                ActionMode.Disable => "Account deactivated.",
+                ActionMode.Activate => "Account activated.",
+                _ => "Account change saved."
+            };
             await ReloadAsync();
         }
         catch (Exception) { error = "The account change could not be saved."; }
