@@ -1,0 +1,201 @@
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Leagues.Interfaces
+@inject IServiceScopeFactory ScopeFactory
+
+@if (settings is not null)
+{
+    <section class="adm-panel" aria-label="League direct admission" aria-busy="@(busy ? "true" : "false")">
+        <h2>Direct admission</h2>
+        <p>@settings.AvailablePlaces direct places available</p>
+        @if (settings.RequiresPayment)
+        {
+            <p>Selected players can reserve a place pending payment. This action does not complete registration or charge the player.</p>
+        }
+        @if (settings.BlockedReason is { } blocked)
+        {
+            <p>@blocked</p>
+        }
+        else
+        {
+            <div class="adm-toolbar league-admission-controls">
+                <label>GamerTag or account
+                    <input type="search" maxlength="100" @bind="search" @bind:event="oninput" disabled="@busy" />
+                </label>
+                <button class="adm-button secondary" type="button" disabled="@(busy || search.Trim().Length < 2)"
+                        @onclick="SearchAsync">Search players</button>
+            </div>
+
+            @if (matches.Count > 0)
+            {
+                <fieldset>
+                    <legend>Matching players</legend>
+                    @foreach (var player in matches)
+                    {
+                        <div @key="player.Id">
+                            <label>
+                                <input type="checkbox" checked="@selected.ContainsKey(player.Id)" disabled="@busy"
+                                       @onchange="args => Toggle(player, args.Value is true)" />
+                                @player.GamerTag <small>@player.AccountName</small>
+                            </label>
+                        </div>
+                    }
+                </fieldset>
+            }
+            else if (searched)
+            {
+                <p>No matching players.</p>
+            }
+
+            @if (selected.Count > 0)
+            {
+                <p>@selected.Count selected</p>
+                <ul class="league-admission-selected">
+                    @foreach (var player in selected.Values)
+                    {
+                        <li @key="player.Id">
+                            @player.GamerTag
+                            <button type="button" class="adm-button secondary" disabled="@busy"
+                                    aria-label="@($"Remove {player.GamerTag}")" @onclick="() => Toggle(player, false)">Remove</button>
+                        </li>
+                    }
+                </ul>
+                <div class="league-admission-controls">
+                    <label>Admission reason
+                        <textarea maxlength="500" rows="2" @bind="reason" @bind:event="oninput" disabled="@busy" required></textarea>
+                    </label>
+                    <button class="adm-button secondary" type="button" disabled="@busy" @onclick="PreviewAsync">Preview batch</button>
+                </div>
+            }
+
+            @if (preview is not null)
+            {
+                @if (preview.BatchError is { } batchError)
+                {
+                    <p role="alert">@batchError</p>
+                }
+                <ul>
+                    @foreach (var row in preview.Players)
+                    {
+                        <li @key="row.PlayerId">
+                            <strong>@(row.GamerTag ?? row.PlayerId.ToString())</strong> — @(row.Error ??
+                                (row.RequiresPayment ? "Seat reserved pending payment" : "Register without check-in"))
+                        </li>
+                    }
+                </ul>
+                <button class="adm-button primary" type="button"
+                        disabled="@(busy || !preview.CanAdmit || string.IsNullOrWhiteSpace(reason))"
+                        @onclick="AdmitAsync">Confirm admission</button>
+            }
+        }
+        @if (error is not null)
+        {
+            <p role="alert">@error</p>
+        }
+        @if (message is not null)
+        {
+            <p role="status">@message</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TournamentId { get; set; }
+    [Parameter] public EventCallback Admitted { get; set; }
+    private Guid loadedTournamentId;
+    private LeagueAdmissionContext? settings;
+    private LeagueAdmissionPreview? preview;
+    private IReadOnlyList<LeagueAdmissionPlayer> matches = [];
+    private readonly Dictionary<Guid, LeagueAdmissionPlayer> selected = new();
+    private string search = string.Empty;
+    private string reason = string.Empty;
+    private string? error;
+    private string? message;
+    private bool busy;
+    private bool searched;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedTournamentId == TournamentId) return;
+        loadedTournamentId = TournamentId;
+        settings = null;
+        selected.Clear();
+        matches = [];
+        preview = null;
+        search = reason = string.Empty;
+        error = message = null;
+        searched = false;
+        await RunAsync(async service =>
+        {
+            var result = await service.GetContextAsync(loadedTournamentId);
+            settings = result.Value;
+            if (!result.Succeeded) error = result.Error;
+        });
+    }
+
+    private void Toggle(LeagueAdmissionPlayer player, bool add)
+    {
+        preview = null;
+        message = null;
+        error = null;
+        if (!add) selected.Remove(player.Id);
+        else if (selected.Count < 50) selected[player.Id] = player;
+        else error = "Select at most 50 players.";
+    }
+
+    private Task SearchAsync() => RunAsync(async service =>
+    {
+        var result = await service.SearchPlayersAsync(TournamentId, search);
+        searched = result.Succeeded;
+        matches = result.Value ?? [];
+        error = result.Error;
+    });
+
+    private Task PreviewAsync() => RunAsync(async service =>
+    {
+        var result = await service.PreviewAsync(TournamentId, selected.Keys.ToArray());
+        preview = result.Value;
+        error = result.Error;
+    });
+
+    private Task AdmitAsync() => RunAsync(async service =>
+    {
+        if (preview?.CanAdmit != true) return;
+        var result = await service.AdmitAsync(TournamentId, selected.Keys.ToArray(), reason);
+        if (!result.Succeeded)
+        {
+            preview = result.Value?.Preview;
+            error = result.Error;
+            return;
+        }
+
+        var outcome = result.Value!;
+        message = outcome.AwaitingPayment > 0
+            ? $"{outcome.AwaitingPayment} place(s) reserved pending payment."
+            : $"{outcome.Registered} player(s) registered.";
+        selected.Clear();
+        preview = null;
+        reason = string.Empty;
+        settings = (await service.GetContextAsync(TournamentId)).Value;
+        await Admitted.InvokeAsync();
+    });
+
+    private async Task RunAsync(Func<ILeagueDirectAdmissionService, Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            await action(scope.ServiceProvider.GetRequiredService<ILeagueDirectAdmissionService>());
+        }
+        catch (Exception)
+        {
+            error = "Direct admission could not be processed. Refresh the roster before retrying.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

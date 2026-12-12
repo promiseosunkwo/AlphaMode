@@ -62,6 +62,32 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    public DbSet<ReceivingBankAccount> ReceivingBankAccounts => Set<ReceivingBankAccount>();
+    public DbSet<ReceivingBankAccountRevision> ReceivingBankAccountRevisions => Set<ReceivingBankAccountRevision>();
+    public DbSet<ReceivingBankAccountVerification> ReceivingBankAccountVerifications => Set<ReceivingBankAccountVerification>();
+    public DbSet<TournamentManualPaymentSettings> TournamentManualPaymentSettings => Set<TournamentManualPaymentSettings>();
+    public DbSet<TournamentEntryHold> TournamentEntryHolds => Set<TournamentEntryHold>();
+    public DbSet<ManualPaymentRequest> ManualPaymentRequests => Set<ManualPaymentRequest>();
+    public DbSet<ManualTransferSubmission> ManualTransferSubmissions => Set<ManualTransferSubmission>();
+    public DbSet<ManualPaymentDecision> ManualPaymentDecisions => Set<ManualPaymentDecision>();
+    public DbSet<ManualPaymentReconciliationCase> ManualPaymentReconciliationCases => Set<ManualPaymentReconciliationCase>();
+    public DbSet<ManualPaymentReconciliationEvent> ManualPaymentReconciliationEvents => Set<ManualPaymentReconciliationEvent>();
+    public DbSet<BankReceiptClaim> BankReceiptClaims => Set<BankReceiptClaim>();
+
+    public DbSet<LeagueSeason> LeagueSeasons => Set<LeagueSeason>();
+    public DbSet<LeagueTier> LeagueTiers => Set<LeagueTier>();
+    public DbSet<LeagueMembership> LeagueMemberships => Set<LeagueMembership>();
+    public DbSet<QualificationRule> QualificationRules => Set<QualificationRule>();
+    public DbSet<LeagueQualificationRun> LeagueQualificationRuns => Set<LeagueQualificationRun>();
+    public DbSet<LeagueQualificationCandidate> LeagueQualificationCandidates => Set<LeagueQualificationCandidate>();
+    public DbSet<LeagueTransferRequest> LeagueTransferRequests => Set<LeagueTransferRequest>();
+    public DbSet<LeagueTransferLeg> LeagueTransferLegs => Set<LeagueTransferLeg>();
+    public DbSet<LeagueSeatReservation> LeagueSeatReservations => Set<LeagueSeatReservation>();
+    public DbSet<TournamentInvitation> TournamentInvitations => Set<TournamentInvitation>();
+    public DbSet<MembershipTransferHistory> MembershipTransferHistory => Set<MembershipTransferHistory>();
+    public DbSet<LeagueUnderfilledApproval> LeagueUnderfilledApprovals => Set<LeagueUnderfilledApproval>();
+    public DbSet<LeagueNotificationOutbox> LeagueNotificationOutbox => Set<LeagueNotificationOutbox>();
+
     public DbSet<PrizeDistribution> PrizeDistributions => Set<PrizeDistribution>();
 
     public DbSet<TournamentStanding> TournamentStandings => Set<TournamentStanding>();
@@ -89,6 +115,25 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
             typeof(ApplicationDbContext).Assembly); // applies configration from my custom configuration classes in infastructure/persistence/configurations folder
     }
 
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ProtectReconciliationHistory();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ProtectReconciliationHistory();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void ProtectReconciliationHistory()
+    {
+        if (ChangeTracker.Entries<ManualPaymentReconciliationEvent>()
+            .Any(x => x.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Reconciliation history is append-only.");
+    }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

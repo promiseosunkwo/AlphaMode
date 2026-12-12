@@ -1,0 +1,22 @@
+.reconciliation-totals, .reconciliation-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    align-items: end;
+    gap: .8rem;
+    margin-block: 1rem;
+}
+.reconciliation-totals dd { margin: .25rem 0 0; font-weight: 700; }
+.reconciliation-fields label { display: grid; gap: .35rem; font-weight: 600; }
+.reconciliation-fields :is(input, select, textarea) {
+    width: 100%;
+    min-width: 0;
+    padding: .55rem;
+    border: 1px solid #cbd0dd;
+    border-radius: .5rem;
+    background: #fff;
+    color: #202036;
+}
+.reconciliation-fields :is(input, select, textarea, button):focus-visible { outline: 2px solid #4f46e5; outline-offset: 2px; }
+.reconciliation-fields .independent-debit { display: flex; align-items: center; }
+.independent-debit input { width: auto; }
+.adm-panel { margin-block-end: 1rem; overflow-wrap: anywhere; }

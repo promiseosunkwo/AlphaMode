@@ -1,5 +1,8 @@
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
+using AlphaMode.Application.Leagues;
+using AlphaMode.Application.Leagues.Interfaces;
+using AlphaMode.Application.Payments.Services;
 using AlphaMode.Application.PlayerTournamentRegistrations.DTOs;
 using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Domain.Entities;
@@ -21,9 +24,11 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
     private readonly QualificationOptions _qualification;
     private readonly TimeProvider _clock;
     private readonly IQualificationAdministrator? _actor;
+    private readonly ILeagueTransaction? _leagueTransaction;
 
     public TournamentPlayerRegistrationService(IApplicationDbContext context, ITournamentRegistrationLock registrationLock,
-        QualificationRosterService rosters, QualificationOptions qualification, TimeProvider clock, IQualificationAdministrator? actor = null)
+        QualificationRosterService rosters, QualificationOptions qualification, TimeProvider clock, IQualificationAdministrator? actor = null,
+        ILeagueTransaction? leagueTransaction = null)
     {
         _context = context;
         _registrationLock = registrationLock;
@@ -31,6 +36,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         _qualification = qualification;
         _clock = clock;
         _actor = actor;
+        _leagueTransaction = leagueTransaction;
     }
 
 
@@ -58,21 +64,105 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 "Player is required.");
         }
 
-        return await _registrationLock.ExecuteAsync(request.TournamentId, ct => RegisterInternalAsync(request, ct), cancellationToken);
+        var tier = await _context.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.TournamentId == request.TournamentId, cancellationToken);
+        if (tier is null)
+            return await _registrationLock.ExecuteAsync(request.TournamentId, async ct =>
+            {
+                if (await _context.LeagueTiers.AnyAsync(x => x.TournamentId == request.TournamentId, ct))
+                    return Result<TournamentPlayerRegistrationDTO>.Failure("League configuration changed. Please try again.");
+                return await RegisterInternalAsync(request, ct);
+            }, cancellationToken);
+
+        if (_leagueTransaction is null)
+            return Result<TournamentPlayerRegistrationDTO>.Failure("League registration is unavailable.");
+
+        var tournamentIds = await LeagueRosterQueries.GetTournamentIdsAsync(_context, tier.LeagueSeasonId, cancellationToken);
+        return await _leagueTransaction.ExecuteAsync(tier.LeagueSeasonId, tournamentIds, async ct =>
+        {
+            var currentTier = await _context.LeagueTiers.SingleOrDefaultAsync(x => x.Id == tier.Id &&
+                x.LeagueSeasonId == tier.LeagueSeasonId && x.TournamentId == request.TournamentId, ct);
+            if (currentTier is null)
+                return Result<TournamentPlayerRegistrationDTO>.Failure("League configuration changed. Please try again.");
+            if (currentTier.AdmissionMode != LeagueAdmissionMode.OpenRegistration)
+                return Result<TournamentPlayerRegistrationDTO>.Failure("This league uses managed admission.");
+            if (await _context.LeagueTiers.AnyAsync(x => x.LeagueSeasonId == tier.LeagueSeasonId &&
+                !tournamentIds.Contains(x.TournamentId), ct))
+                return Result<TournamentPlayerRegistrationDTO>.Failure("League configuration changed. Please try again.");
+            return await RegisterInternalAsync(request, ct, currentTier);
+        }, cancellationToken);
     }
 
 
 
 
-    //bears the main registration logic but due to the implementation of registration lock to prevent race condition, it was converted to a utility method
-    private async Task<Result<TournamentPlayerRegistrationDTO>> RegisterInternalAsync(RegisterPlayerForTournamentRequest request, CancellationToken cancellationToken = default)
+    private async Task<Result<TournamentPlayerRegistrationDTO>> RegisterInternalAsync(RegisterPlayerForTournamentRequest request,
+        CancellationToken cancellationToken, LeagueTier? tier = null)
     {
+        var now = _clock.GetUtcNow();
+        await ManualPaymentExpiry.ReleaseExpiredAsync(_context, request.TournamentId, tier, now, cancellationToken);
+        var validation = await ValidateNewRegistrationAsync(request, now, cancellationToken);
+        if (!validation.Succeeded || validation.Value is null)
+            return Result<TournamentPlayerRegistrationDTO>.Failure(validation.Error!);
 
+        var (tournament, player) = validation.Value;
+        if (tournament.EntryFee > 0)
+            return Result<TournamentPlayerRegistrationDTO>.Failure("Registration for paid tournaments is not available yet.");
+
+        if (tier is not null)
+        {
+            if (tier.AdmissionMode != LeagueAdmissionMode.OpenRegistration)
+                return Result<TournamentPlayerRegistrationDTO>.Failure("This league uses managed admission.");
+            var blocked = await LeagueRosterQueries.GetRosterBlockAsync(_context, tier, now, cancellationToken);
+            if (blocked is not null) return Result<TournamentPlayerRegistrationDTO>.Failure(blocked);
+            if (await LeagueRosterQueries.ClaimedPlayers(_context, tier.LeagueSeasonId, now).ContainsAsync(player.Id, cancellationToken))
+                return Result<TournamentPlayerRegistrationDTO>.Failure("The player already has a registration or place in this league season.");
+            if (await LeagueRosterQueries.CountOccupiedAsync(_context, tier, now, cancellationToken) >= tier.Capacity)
+                return Result<TournamentPlayerRegistrationDTO>.Failure("This league is full.");
+        }
+
+        var registration = StageRegistration(tournament.Id, player.Id);
+        if (tier is not null)
+        {
+            _context.LeagueMemberships.Add(new LeagueMembership
+            {
+                LeagueSeasonId = tier.LeagueSeasonId,
+                LeagueTierId = tier.Id,
+                PlayerId = player.Id,
+                TournamentRegistrationId = registration.Id,
+                AdmissionSource = LeagueAdmissionSource.OpenRegistration,
+                State = LeagueMembershipState.Active,
+                EffectiveFromUtc = now
+            });
+            tier.RosterRevision++;
+        }
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result<TournamentPlayerRegistrationDTO>.Success(MapRegistration(registration, tournament.Name, player.GamerTag),
+            "You have successfully registered for the tournament.");
+    }
+
+    internal RegistrationEntity StageRegistration(Guid tournamentId, Guid playerId)
+    {
+        var registration = new RegistrationEntity
+        {
+            TournamentId = tournamentId,
+            PlayerId = playerId,
+            Status = TournamentRegistrationStatus.Registered
+        };
+        _context.TournamentRegistrations.Add(registration);
+        return registration;
+    }
+
+    internal sealed record RegistrationCandidate(Tournament Tournament, Player Player);
+
+    internal async Task<Result<RegistrationCandidate>> ValidateNewRegistrationAsync(RegisterPlayerForTournamentRequest request,
+        DateTimeOffset timestamp, CancellationToken cancellationToken, bool applyingOwnedHold = false, bool enforceCapacity = false)
+    {
+        var now = timestamp.UtcDateTime;
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == request.TournamentId, cancellationToken);
 
         if (tournament is null)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure("The tournament could not be found.");
+            return Result<RegistrationCandidate>.Failure("The tournament could not be found.");
         }
 
         // -------------------------------------------------------
@@ -80,18 +170,16 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         // -------------------------------------------------------
         var qualifying = tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers;
         if (qualifying && !_qualification.Enabled)
-            return Result<TournamentPlayerRegistrationDTO>.Failure("Tournament qualification is unavailable.");
+            return Result<RegistrationCandidate>.Failure("Tournament qualification is unavailable.");
 
         if (qualifying && (tournament.RegistrationOpenDate is null || tournament.RegistrationDeadline is null))
-            return Result<TournamentPlayerRegistrationDTO>.Failure("The qualifying registration window is not configured.");
+            return Result<RegistrationCandidate>.Failure("The qualifying registration window is not configured.");
 
         if (tournament.Status != TournamentStatus.RegistrationOpen && !(qualifying && tournament.Status == TournamentStatus.Upcoming))
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 "Registration is not currently open for this tournament.");
         }
-
-        var now = _clock.GetUtcNow().UtcDateTime;
 
         // -------------------------------------------------------
         // Registration window
@@ -100,7 +188,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         if (tournament.RegistrationOpenDate.HasValue &&
             now < tournament.RegistrationOpenDate.Value)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 "Registration for this tournament has not opened yet.");
         }
 
@@ -108,13 +196,13 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
             (now > tournament.RegistrationDeadline.Value ||
              (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers && now == tournament.RegistrationDeadline.Value)))
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 "Registration for this tournament has closed.");
         }
 
         if (now >= tournament.StartDate)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 "This tournament has already started.");
         }
 
@@ -129,13 +217,13 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
         if (player is null)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 "Your player profile could not be found.");
         }
 
         if (!player.IsActive)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 "Your player profile is not currently eligible to register for tournaments.");
         }
 
@@ -152,7 +240,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
 
         if (existingRegistration is not null)
         {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
+            return Result<RegistrationCandidate>.Failure(
                 GetExistingRegistrationMessage(existingRegistration.Status));
         }
 
@@ -160,64 +248,23 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         // Capacity
         // -------------------------------------------------------
 
-        if (!qualifying)
+        if (!qualifying || enforceCapacity)
         {
-            var activeRegistrationCount = await _context.TournamentRegistrations.AsNoTracking().CountAsync(
-                r => r.TournamentId == tournament.Id && r.Status != TournamentRegistrationStatus.Cancelled &&
-                     r.Status != TournamentRegistrationStatus.Withdrawn && r.Status != TournamentRegistrationStatus.Disqualified,
-                cancellationToken);
+            var activeRegistrationCount = await LeagueRosterQueries.CurrentRegistrations(_context)
+                .Where(r => r.TournamentId == tournament.Id).Select(r => r.PlayerId)
+                .Union(_context.TournamentEntryHolds.Where(h => h.TournamentId == tournament.Id &&
+                    h.ReleasedAtUtc == null && h.ExpiresAtUtc > timestamp && (!applyingOwnedHold || h.PlayerId != player.Id))
+                    .Select(h => h.PlayerId))
+                .CountAsync(cancellationToken);
             if (activeRegistrationCount >= tournament.MaxPlayers)
-                return Result<TournamentPlayerRegistrationDTO>.Failure("This tournament is full. No additional places are available.");
+                return Result<RegistrationCandidate>.Failure("This tournament is full. No additional places are available.");
         }
 
         // -------------------------------------------------------
         // Payment
         // -------------------------------------------------------
-        // Payment processing has deliberately not been activated
-        // yet. Do not create an unusable PendingPayment record.
 
-        if (tournament.EntryFee > 0)
-        {
-            return Result<TournamentPlayerRegistrationDTO>.Failure(
-                "Registration for paid tournaments is not available yet.");
-        }
-
-        // -------------------------------------------------------
-        // Create registration
-        // -------------------------------------------------------
-
-        var registration = new RegistrationEntity
-        {
-            TournamentId = tournament.Id,
-            PlayerId = player.Id,
-            Status = TournamentRegistrationStatus.Registered
-        };
-
-        _context.TournamentRegistrations.Add(registration);
-
-        await _context.SaveChangesAsync(cancellationToken);
-
-
-        //try
-        //{
-        //    await _context.SaveChangesAsync(cancellationToken);
-        //}
-        //catch (DbUpdateException)
-        //{
-        //    //_context.TournamentRegistrations.Remove(registration);
-
-        //    return Result<TournamentPlayerRegistrationDTO>.Failure(
-        //        "The registration could not be completed. Please try again.");
-        //}
-
-        var dto = MapRegistration(
-            registration,
-            tournament.Name,
-            player.GamerTag);
-
-        return Result<TournamentPlayerRegistrationDTO>.Success(
-            dto,
-            "You have successfully registered for the tournament.");
+        return Result<RegistrationCandidate>.Success(new(tournament, player));
     }
 
 

@@ -4,6 +4,7 @@
 @rendermode InteractiveServer
 @implements IDisposable
 @using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Payments
 @inject IServiceScopeFactory ReadScopeFactory
 
 @using System.Security.Claims
@@ -204,9 +205,9 @@ else if (hasLoadedResults)
                         @onclick="() => RegisterAsync(tournament)">
 
                         @(registeringTournamentId == tournament.Id
-                                ? "Registering..."
-                                : tournament.EntryFee > 0
-                                ? $"Register · {FormatMoney(tournament.EntryFee, "NGN")}"
+                                ? "Opening…"
+                                : tournament.HasManualPaymentSettings
+                                ? "Start bank transfer"
                                 : "Register now")
 
             </button>
@@ -357,6 +358,17 @@ else if (hasLoadedResults)
         try
         {
             await using var scope = ReadScopeFactory.CreateAsyncScope();
+            if (tournament.HasManualPaymentSettings)
+            {
+                var checkout = scope.ServiceProvider.GetRequiredService<IManualCheckoutService>();
+                var issued = await checkout.IssueAsync(tournament.Id);
+                if (issued.Succeeded)
+                    Navigation.NavigateTo($"/dashboard/manual-payment/{issued.Value}");
+                else
+                    Toast.Warning(issued.Error ?? "Unable to start the bank transfer.");
+                return;
+            }
+
             var registrationService = scope.ServiceProvider.GetRequiredService<ITournamentRegistrationService>();
             var result = await registrationService.RegisterForTournamentAsync(
                         new RegisterForTournamentRequest
@@ -457,7 +469,7 @@ else if (hasLoadedResults)
     {
         var now = DateTime.UtcNow;
 
-        if (tournament.EntryFee > 0) // subject to removal after payment gateway implementation
+        if (tournament.EntryFee > 0 && !tournament.HasManualPaymentSettings)
             return false;
 
         if (tournament.Status != TournamentStatus.RegistrationOpen) 

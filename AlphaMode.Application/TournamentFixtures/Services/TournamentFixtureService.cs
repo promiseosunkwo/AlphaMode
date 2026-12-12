@@ -1,5 +1,8 @@
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
+using AlphaMode.Application.Leagues;
+using AlphaMode.Application.Leagues.Interfaces;
+using AlphaMode.Application.PlayerTournamentRegistrations.Interfaces;
 using AlphaMode.Application.TournamentFixtures.DTOs;
 using AlphaMode.Application.TournamentFixtures.Interfaces;
 using AlphaMode.Application.TournamentStandings.Interfaces;
@@ -17,14 +20,19 @@ public class TournamentFixtureService : ITournamentFixtureService
     private readonly ITournamentStandingsQueryService _leaguestandingUpdater;
 
     private readonly bool _qualifiersEnabled;
+    private readonly ILeagueTransaction? _leagueTransaction;
+    private readonly ITournamentRegistrationLock? _registrationLock;
 
     public TournamentFixtureService(IApplicationDbContext context, ITournamentStandingsQueryService leaguestandingUpdater,
-        QualificationOptions? qualification = null, IQualificationAdministrator? actor = null)
+        QualificationOptions? qualification = null, IQualificationAdministrator? actor = null, ILeagueTransaction? leagueTransaction = null,
+        ITournamentRegistrationLock? registrationLock = null)
     {
         _context = context;
         _actor = actor;
         _leaguestandingUpdater = leaguestandingUpdater;
         _qualifiersEnabled = qualification?.Enabled == true;
+        _leagueTransaction = leagueTransaction;
+        _registrationLock = registrationLock;
     }
 
 
@@ -295,6 +303,28 @@ public class TournamentFixtureService : ITournamentFixtureService
             return Result<FixtureGenerationResultDto>.Failure("Tournament is required.");
         }
 
+        var tier = await _context.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.TournamentId == tournamentId, cancellationToken);
+        if (tier is null)
+        {
+            if (_registrationLock is null) return await GenerateCoreAsync(tournamentId, cancellationToken);
+            return await _registrationLock.ExecuteAsync(tournamentId, async token =>
+                await _context.LeagueTiers.AnyAsync(x => x.TournamentId == tournamentId, token)
+                    ? Result<FixtureGenerationResultDto>.Failure("League configuration changed. Please try again.")
+                    : await GenerateCoreAsync(tournamentId, token), cancellationToken);
+        }
+        if (_leagueTransaction is null) return Result<FixtureGenerationResultDto>.Failure("League fixture generation is unavailable.");
+
+        return await _leagueTransaction.ExecuteAsync(tier.LeagueSeasonId, [tournamentId], async token =>
+        {
+            if (!await _context.LeagueTiers.AnyAsync(x => x.Id == tier.Id && x.LeagueSeasonId == tier.LeagueSeasonId &&
+                x.TournamentId == tournamentId, token))
+                return Result<FixtureGenerationResultDto>.Failure("League configuration changed. Please try again.");
+            return await GenerateCoreAsync(tournamentId, token);
+        }, cancellationToken);
+    }
+
+    private async Task<Result<FixtureGenerationResultDto>> GenerateCoreAsync(Guid tournamentId, CancellationToken cancellationToken)
+    {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
         if (tournament is null)

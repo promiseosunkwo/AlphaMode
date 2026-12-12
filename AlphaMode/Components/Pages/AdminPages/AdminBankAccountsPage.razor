@@ -1,0 +1,269 @@
+@page "/admin/bank-accounts"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Payments
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@using AlphaMode.Domain.Enums
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Bank accounts | AlphaMode</PageTitle>
+<AdminPageHeader Title="Bank accounts" Description="Manage receiving accounts for manual tournament payments." />
+
+@if (error is not null)
+{
+    <p role="alert">@error</p>
+}
+@if (notice is not null)
+{
+    <p role="status">@notice</p>
+}
+@if (loading)
+{
+    <PortalSkeleton Label="Loading bank accounts" />
+}
+
+<section class="adm-panel" aria-label="Receiving bank accounts">
+    <button type="button" class="adm-button primary" disabled="@busy" @onclick="Add">Add account</button>
+    @if (accounts.Count == 0 && !loading && error is null)
+    {
+        <EmptyState Title="No receiving accounts" Message="Add an account and verify it before assigning it to a tournament." />
+    }
+    else
+    {
+        <div class="adm-table-wrap">
+            <table class="adm-table">
+                <thead><tr><th scope="col">Account</th><th scope="col">Status</th><th scope="col">Verification</th><th scope="col">Assigned tournaments</th><th scope="col">Action</th></tr></thead>
+                <tbody>
+                    @foreach (var account in accounts)
+                    {
+                        <tr @key="account.Id">
+                            <td><strong>@account.Details.Nickname</strong><small>@account.Details.BankName · @account.MaskedAccount · @account.Details.Currency</small></td>
+                            <td>@account.Status</td>
+                            <td>@(account.VerifiedAtUtc is { } verified ? $"{verified.UtcDateTime:u} · {account.VerifiedByAdminId}" : "Pending verification")</td>
+                            <td>@(account.Tournaments.Count == 0 ? "None" : string.Join(", ", account.Tournaments))</td>
+                            <td>
+                                <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ShowHistoryAsync(account)">History</button>
+                                @if (account.Status != ReceivingBankAccountStatus.Archived)
+                                {
+                                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => Select(account)">Manage</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@if (history is { } accountHistory)
+{
+    <section class="adm-panel" aria-label="Account history">
+        <h2>@historyName history</h2>
+        <h3>Revisions</h3>
+        <ul>
+            @foreach (var revision in accountHistory.Revisions)
+            {
+                <li>Revision @revision.Revision · @revision.BankName · @revision.Holder · @revision.Currency
+                    <small>Created @revision.CreatedAtUtc.ToString("u") by @revision.CreatedBy.
+                        @(revision.VerifiedAtUtc is { } verified ? $"Verified {verified:u} by {revision.VerifiedBy}." : "Pending verification.")
+                    </small>
+                </li>
+            }
+        </ul>
+        <h3>Recent account changes</h3>
+        <ul>
+            @foreach (var entry in accountHistory.Events)
+            {
+                <li>@entry.DateUtc.ToString("u") · @entry.ActorId · @ActionLabel(entry.Action) · @entry.Reason</li>
+            }
+        </ul>
+        <button type="button" class="adm-button secondary" @onclick="Cancel">Close history</button>
+    </section>
+}
+
+@if (mode != ActionMode.None)
+{
+    <section class="adm-panel" aria-label="Account action">
+        <h2>@Heading</h2>
+        @if (mode is ActionMode.Add or ActionMode.Edit)
+        {
+            <div class="adm-form-grid">
+                <label>Nickname <input @bind="nickname" maxlength="80" disabled="@busy" /></label>
+                <label>Bank name <input @bind="bankName" maxlength="120" disabled="@busy" /></label>
+                <label>NIP institution code <input @bind="bankCode" inputmode="numeric" maxlength="6" disabled="@(busy || mode == ActionMode.Edit)" required /></label>
+                <label>Account holder <input @bind="holder" maxlength="150" disabled="@busy" /></label>
+                <label>Currency <input @bind="currency" maxlength="3" disabled="@busy" /></label>
+                @if (mode == ActionMode.Add)
+                {
+                    <label>Account number <input @bind="number" inputmode="numeric" maxlength="40" autocomplete="off" disabled="@busy" /></label>
+                }
+                else
+                {
+                    <p>Add a new receiving account when the physical bank account changes. Changes to displayed bank details require verification again.</p>
+                }
+            </div>
+        }
+        else if (mode == ActionMode.Verify)
+        {
+            <div class="adm-form-grid">
+                <label>Account number confirmed with the bank <input @bind="confirmedNumber" inputmode="numeric" maxlength="40" autocomplete="off" disabled="@busy" /></label>
+                <label>NIP institution code confirmed with the bank <input @bind="confirmedCode" inputmode="numeric" maxlength="6" disabled="@busy" required /></label>
+                <label>Independent verification method <input @bind="method" maxlength="300" disabled="@busy" /></label>
+                <label>Restricted evidence reference <input @bind="evidence" maxlength="200" disabled="@busy" /></label>
+            </div>
+        }
+        <div class="adm-form-grid">
+            <label>Reason <input @bind="reason" maxlength="500" disabled="@busy" /></label>
+        </div>
+        <button type="button" class="adm-button primary" disabled="@(busy || string.IsNullOrWhiteSpace(reason))" @onclick="SaveAsync">Confirm</button>
+        <button type="button" class="adm-button secondary" disabled="@busy" @onclick="Cancel">Cancel</button>
+
+        @if (current is not null)
+        {
+            <div class="adm-toolbar mt-3 flex-wrap" aria-label="Account status actions">
+                @if (current.VerifiedAtUtc is null)
+                {
+                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Verify)">Verify current revision</button>
+                }
+                else if (current.Status == ReceivingBankAccountStatus.Disabled)
+                {
+                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Activate)">Activate</button>
+                }
+                @if (current.Status == ReceivingBankAccountStatus.Active)
+                {
+                    <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Disable)">Disable</button>
+                }
+                <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ChangeMode(ActionMode.Archive)">Archive</button>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private enum ActionMode { None, Add, Edit, Verify, Activate, Disable, Archive }
+    private ActionMode mode;
+    private IReadOnlyList<BankAccountSummary> accounts = [];
+    private BankAccountSummary? current;
+    private string nickname = "", bankName = "", bankCode = "", holder = "", currency = "NGN", number = "";
+    private string method = "", evidence = "", reason = "", confirmedNumber = "", confirmedCode = "";
+    private BankAccountHistory? history;
+    private string? historyName;
+    private string? error, notice;
+    private bool loading = true;
+    private bool busy;
+    private string Heading => mode switch
+    {
+        ActionMode.Add => "Add receiving account",
+        ActionMode.Edit => $"Edit {current?.Details.Nickname}",
+        _ => $"{mode} {current?.Details.Nickname}"
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await ReloadAsync();
+        StateHasChanged();
+    }
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualPaymentFoundationService>().GetAccountsAsync();
+            if (result.Succeeded) accounts = result.Value ?? [];
+            else error = result.Error;
+        }
+        catch (Exception) { error = "Bank accounts are unavailable."; }
+        finally { loading = false; }
+    }
+
+    private static string ActionLabel(string action) => action switch
+    {
+        "ReceivingAccountAdded" => "Account added",
+        "ReceivingAccountEdited" => "Account edited",
+        "ReceivingAccountVerified" => "Revision verified",
+        "ReceivingAccountStatusChanged" => "Status changed",
+        _ => action
+    };
+
+    private async Task ShowHistoryAsync(BankAccountSummary account)
+    {
+        if (busy) return;
+        Cancel();
+        busy = true;
+        historyName = account.Details.Nickname;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualPaymentFoundationService>().GetAccountHistoryAsync(account.Id);
+            history = result.Value;
+            error = result.Error;
+        }
+        catch (Exception) { error = "Account history could not be loaded."; }
+        finally { busy = false; }
+    }
+
+    private void Add()
+    {
+        current = null;
+        nickname = bankName = bankCode = holder = number = "";
+        currency = "NGN";
+        ChangeMode(ActionMode.Add);
+    }
+
+    private void Select(BankAccountSummary account)
+    {
+        current = account;
+        nickname = account.Details.Nickname;
+        bankName = account.Details.BankName;
+        bankCode = account.Details.BankCode ?? "";
+        holder = account.Details.AccountHolder;
+        currency = account.Details.Currency;
+        ChangeMode(ActionMode.Edit);
+    }
+
+    private void ChangeMode(ActionMode action)
+    {
+        mode = action;
+        reason = method = evidence = confirmedNumber = confirmedCode = "";
+        history = null;
+        error = notice = null;
+    }
+
+    private void Cancel() { current = null; number = ""; ChangeMode(ActionMode.None); }
+
+    private async Task SaveAsync()
+    {
+        if (busy || mode == ActionMode.None) return;
+        error = notice = null;
+        busy = true;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<IManualPaymentFoundationService>();
+            var details = new BankAccountDetails(nickname, bankName, bankCode, holder, currency);
+            Result result = mode switch
+            {
+                ActionMode.Add => await service.AddAccountAsync(new(details, number), reason),
+                ActionMode.Edit => await service.EditAccountAsync(current!.Id, current.RevisionId, details, reason),
+                ActionMode.Verify => await service.VerifyAsync(current!.Id, current.RevisionId, confirmedNumber, confirmedCode, method, evidence, reason),
+                _ => await service.SetStatusAsync(current!.Id, current.RevisionId, mode switch
+                {
+                    ActionMode.Activate => ReceivingBankAccountStatus.Active,
+                    ActionMode.Archive => ReceivingBankAccountStatus.Archived,
+                    _ => ReceivingBankAccountStatus.Disabled
+                }, reason)
+            };
+            if (!result.Succeeded) { error = result.Error; return; }
+            Cancel();
+            notice = "Account change saved.";
+            await ReloadAsync();
+        }
+        catch (Exception) { error = "The account change could not be saved."; }
+        finally { busy = false; }
+    }
+}

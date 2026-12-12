@@ -73,13 +73,16 @@ public sealed partial class AdminRoutesHttpTests
         }
     }
 
-    private static async Task VerifyPagingBrowserAsync(ApplicationDbContext db, string connection, string browser)
+    internal static async Task VerifyPagingBrowserAsync(ApplicationDbContext db, string connection, string browser,
+        Guid? directAdmissionTournament = null, Func<string, Task>? prepareCheckoutPlayer = null, bool verifyManualPayment = false, bool verifyReconciliation = false)
     {
         db.Roles.AddRange(new IdentityRole("Admin") { NormalizedName = "ADMIN" },
             new IdentityRole("Player") { NormalizedName = "PLAYER" });
         await db.SaveChangesAsync();
         var admin = await AddUserAsync(db, "paging-admin@example.test", "ADMIN");
         var player = await AddUserAsync(db, "paging-player@example.test", "PLAYER");
+        if (prepareCheckoutPlayer is not null)
+            await prepareCheckoutPlayer(player);
         var appDirectory = FindAppDirectory();
         var address = new Uri($"http://127.0.0.1:{FindPort()}");
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = appDirectory, UseShellExecute = false };
@@ -103,7 +106,20 @@ public sealed partial class AdminRoutesHttpTests
                 await AssertDeniedAsync(playerClient, "/admin/" + path, "/Account/AccessDenied");
             }
 
-            await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin, [], verifyPaging: true);
+            if (verifyManualPayment)
+            {
+                await AssertDeniedAsync(anonymous, "/admin/payments/verification", "/login");
+                await AssertDeniedAsync(playerClient, "/admin/payments/verification", "/Account/AccessDenied");
+            }
+            if (verifyReconciliation)
+            {
+                await AssertDeniedAsync(anonymous, "/admin/payments/reconciliation", "/login");
+                await AssertDeniedAsync(playerClient, "/admin/payments/reconciliation", "/Account/AccessDenied");
+            }
+            await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin, [],
+                verifyPaging: !directAdmissionTournament.HasValue && prepareCheckoutPlayer is null && !verifyManualPayment && !verifyReconciliation,
+                directAdmissionTournament: directAdmissionTournament, verifyManualCheckout: prepareCheckoutPlayer is not null && !verifyReconciliation,
+                verifyManualPayment: verifyManualPayment, verifyReconciliation: verifyReconciliation);
         }
         finally
         {

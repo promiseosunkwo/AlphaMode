@@ -1,0 +1,13 @@
+.checkout-panel { max-width: 48rem; }
+.checkout-panel dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .75rem; }
+.checkout-panel dt { color: var(--portal-muted); }
+.checkout-panel dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+.checkout-panel form { display: grid; gap: .6rem; max-width: 28rem; margin-top: 1.75rem; }
+.checkout-panel form input { min-width: 0; width: 100%; padding: .65rem; background: var(--portal-panel-soft); color: inherit; border: 1px solid var(--portal-border); border-radius: .5rem; color-scheme: dark; }
+.checkout-panel form button { justify-self: start; margin-top: .5rem; }
+.checkout-panel :is(input, button):focus-visible { outline: 2px solid var(--portal-accent); outline-offset: 3px; }
+.instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+    .checkout-panel dl { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+    .checkout-panel dd { margin-bottom: .75rem; }
+}

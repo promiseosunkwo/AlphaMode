@@ -1,0 +1,233 @@
+@page "/dashboard/manual-payment/{RequestId:guid}"
+@layout AlphaMode.Components.Layout.UserLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Payments
+@using AlphaMode.Domain.Enums
+@using AlphaMode.Components.Sections.UserSectionComponents
+@inject IServiceScopeFactory ScopeFactory
+@inject IJSRuntime JS
+
+<PageTitle>Bank transfer checkout | AlphaMode</PageTitle>
+
+<BackNavigation Href="/dashboard/manual-payments" Label="Bank transfer requests" />
+<PortalPageHeader Title="Bank transfer checkout" Description="Pay your tournament entry fee by bank transfer." />
+
+@if (loading)
+{
+    <PortalSkeleton Label="Loading bank transfer checkout" Columns="2" />
+}
+else if (checkout is not { } request)
+{
+    <ErrorState Message="@(error ?? "Payment request was not found.")" OnRetry="LoadAsync" />
+}
+else
+{
+    <section class="portal-panel checkout-panel">
+        <h2>@request.Tournament</h2>
+        <p role="status">@(request.Financial?.Label ?? StatusLabel(request.Status))</p>
+        <dl>
+            <dt>Requested amount</dt><dd>@request.Currency @request.Amount.ToString("N2")</dd>
+            @if (request.Financial is { VerifiedAmount: { } verified } financial)
+            {
+                <dt>Original verified credit</dt><dd>@financial.Currency @verified.ToString("N2")</dd>
+                @if (financial.RefundedAmount > 0)
+                {
+                    <dt>Refund recorded</dt><dd>@financial.Currency @financial.RefundedAmount.ToString("N2")</dd>
+                }
+                @if (financial.ReconciliationBalance is { } balance)
+                {
+                    <dt>Remaining reconciliation balance</dt><dd>@financial.Currency @balance.ToString("N2")</dd>
+                }
+            }
+            <dt>Payment deadline</dt><dd>@FormatDeadline(request.PaymentDeadline)</dd>
+            @if (request.Status is ManualTransferStatus.Submitted or ManualTransferStatus.NeedsInformation &&
+                request.VerificationDeadline is { } verificationDeadline)
+            {
+                <dt>Verification hold deadline</dt><dd>@FormatDeadline(verificationDeadline)</dd>
+            }
+            <dt>Payment reference</dt>
+            <dd>
+                <strong>@request.Reference</strong>
+                <button type="button" class="portal-button subtle" @onclick='() => CopyAsync(request.Reference, "Payment reference")'>Copy reference</button>
+            </dd>
+            @if (request.AccountNumber.Length > 0)
+            {
+                <dt>Bank</dt><dd>@request.Bank</dd>
+                <dt>Account holder</dt><dd>@request.AccountHolder</dd>
+                <dt>Account number</dt>
+                <dd>
+                    <strong>@request.AccountNumber</strong>
+                    <button type="button" class="portal-button subtle" @onclick='() => CopyAsync(request.AccountNumber, "Account number")'>Copy account number</button>
+                </dd>
+            }
+        </dl>
+        <p role="status">@clipboardMessage</p>
+        @if (request.AccountNumber.Length > 0)
+        {
+            <p>Transfer the exact amount from your banking app. Include the AlphaMode payment reference in your transfer description.</p>
+            @if (!string.IsNullOrWhiteSpace(request.Instructions))
+            {
+                <p class="instructions">@request.Instructions</p>
+            }
+        }
+
+        @if (request.Status == ManualTransferStatus.Expired)
+        {
+            <p>Your place reservation expired. If you already transferred the money, an Admin can still confirm it.</p>
+        }
+        @if (request.Status == ManualTransferStatus.AwaitingTransfer && request.AccountNumber.Length == 0)
+        {
+            <p>@(request.PlayerMessage ?? "Transfer instructions are unavailable because your reserved place is no longer eligible.")</p>
+        }
+        @if (request.Status == ManualTransferStatus.NeedsInformation && request.PlayerMessage is { } followUp)
+        {
+            <p>@followUp</p>
+        }
+        @if (request.RegistrationStatus is { } registration)
+        {
+            <p>Current registration · @registration</p>
+        }
+        @if (request.Fulfilment == ManualPaymentFulfilmentStatus.ReconciliationRequired)
+        {
+            <p>Your payment is confirmed. Registration is pending.</p>
+        }
+        @if (request.Status == ManualTransferStatus.Submitted)
+        {
+            <p>Your transfer details are awaiting verification. Your registration is still pending.</p>
+        }
+        @if (request.Status == ManualTransferStatus.NeedsInformation ||
+            request.Status == ManualTransferStatus.AwaitingTransfer && request.AccountNumber.Length > 0)
+        {
+            <form @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+                <h3>Submit transfer details</h3>
+                <label for="sender-name">Sender account name</label>
+                <input id="sender-name" @bind="senderName" maxlength="150" required />
+                <label for="sender-bank">Sender bank</label>
+                <input id="sender-bank" @bind="senderBank" maxlength="120" required />
+                <label for="transfer-time">Transfer date and time (UTC)</label>
+                <input id="transfer-time" type="datetime-local" @bind="transferTime" required />
+                <button class="portal-button primary" type="submit" disabled="@submitting">
+                    @(submitting ? "Submitting…" : "Submit transfer details")
+                </button>
+            </form>
+        }
+
+        @if (error is not null)
+        {
+            <p role="alert">@error</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid RequestId { get; set; }
+
+    private ManualCheckout? checkout;
+    private bool loading = true;
+    private bool submitting;
+    private string? error;
+    private string? clipboardMessage;
+    private string senderName = "";
+    private string senderBank = "";
+    private DateTime? transferTime;
+    private Guid loadedId;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (loadedId == RequestId && !firstRender)
+            return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        var id = RequestId;
+        if (loadedId != id)
+        {
+            checkout = null;
+            clipboardMessage = null;
+            senderName = "";
+            senderBank = "";
+            transferTime = null;
+        }
+        loadedId = id;
+        loading = true;
+        error = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualCheckoutService>().GetAsync(id);
+            if (id == RequestId)
+            {
+                checkout = result.Value;
+                error = result.Error;
+            }
+        }
+        catch
+        {
+            if (id == RequestId)
+            {
+                checkout = null;
+                error = "Unable to load your payment request. Please retry.";
+            }
+        }
+        finally
+        {
+            if (id == RequestId)
+                loading = false;
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (submitting || transferTime is not { } time || checkout?.Id != RequestId)
+            return;
+
+        submitting = true;
+        error = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<IManualCheckoutService>();
+            var result = await service.SubmitAsync(RequestId,
+                new(senderName, senderBank, new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc))));
+            if (result.Succeeded)
+                await LoadAsync();
+            else
+                error = result.Error;
+        }
+        catch
+        {
+            error = "Unable to submit your transfer details. Please retry.";
+        }
+        finally
+        {
+            submitting = false;
+        }
+    }
+
+    private async Task CopyAsync(string value, string label)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", value);
+            clipboardMessage = $"{label} copied.";
+        }
+        catch (JSException)
+        {
+            clipboardMessage = $"Copy unavailable. Select the {label.ToLowerInvariant()} to copy it manually.";
+        }
+    }
+
+    internal static string FormatDeadline(DateTimeOffset value) => value.ToString("dd MMM yyyy HH:mm 'UTC'");
+    internal static string StatusLabel(ManualTransferStatus? status) => status switch
+    {
+        null => "Payment required",
+        ManualTransferStatus.AwaitingTransfer => "Awaiting Payment",
+        ManualTransferStatus.Submitted => "Awaiting Admin Confirmation",
+        ManualTransferStatus.NeedsInformation => "Needs information",
+        _ => status.Value.ToString()
+    };
+}

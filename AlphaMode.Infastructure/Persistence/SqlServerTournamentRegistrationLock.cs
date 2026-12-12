@@ -19,7 +19,11 @@ public sealed class SqlServerTournamentRegistrationLock : ITournamentRegistratio
     public async Task<Result<T>> ExecuteAsync<T>(Guid tournamentId, Func<CancellationToken, Task<Result<T>>> operation,
     CancellationToken cancellationToken = default)
     {
-        var resource = $"AlphaMode:TournamentRegistration:{tournamentId:N}";
+        if (MembershipLockScope.HasLeagueLock)
+            return Result<T>.Failure("Use the existing league transaction for registration changes.");
+
+        using var lockScope = MembershipLockScope.EnterTournament();
+        var resource = LeagueLockResource.TournamentRegistration(tournamentId);
 
         await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 

@@ -624,6 +624,7 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     private IQueryable<UserTournamentDto> ProjectAvailable(IQueryable<AlphaMode.Domain.Entities.Tournament> query, Guid playerId) =>
         query.Select(x => new UserTournamentDto
             {
+                HasManualPaymentSettings = x.EntryFee > 0 && _context.TournamentManualPaymentSettings.Any(s => s.TournamentId == x.Id),
                 Id = x.Id,
 
                 Name = x.Name,

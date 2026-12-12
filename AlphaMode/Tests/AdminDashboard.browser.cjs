@@ -82,6 +82,51 @@ async function verify() {
         await waitPath('/login');
         assert.equal(await contains('Draft tournaments'), false);
         await signIn(player);
+        if (process.env.ALPHAMODE_MANUAL_CHECKOUT_BROWSER === 'true') {
+            await navigate('/dashboard/tournaments');
+            await waitPath('/dashboard/tournaments');
+            const button = text => `Array.from(document.querySelectorAll('button')).find(item =>
+                item.textContent.trim().startsWith(${JSON.stringify(text)}) && !item.disabled)`;
+            await until(() => evaluate(`(() => { const start = ${button('Start bank transfer')}; start?.click(); return !!start; })()`),
+                'The paid tournament registration action did not render');
+            await until(() => evaluate("location.pathname.startsWith('/dashboard/manual-payment/')"),
+                'The paid tournament did not open checkout');
+            await until(() => contains('Awaiting Payment'), 'Checkout did not load the transfer request');
+            assert.equal(await contains('Checkout Test Bank'), true);
+            assert.equal(await contains('Fixture Holder'), true);
+            assert.equal(await contains('1234567890'), true);
+            assert.equal(await contains('NGN 250.00'), true);
+            assert.equal(await evaluate(`Boolean(${button('Copy reference')}) && Boolean(${button('Copy account number')})`), true);
+            const origin = new URL(app).origin;
+            await cdp.call('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+            await evaluate(`${button('Copy account number')}.click()`);
+            await until(() => evaluate("navigator.clipboard.readText().then(text => text === '1234567890')"),
+                'The copy account number button did not copy the displayed number');
+            await evaluate(`${button('Copy reference')}.click()`);
+            await until(() => evaluate("navigator.clipboard.readText().then(text => /^AM-[A-Z2-9]{12}$/.test(text))"),
+                'The copy reference button did not copy the displayed reference');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Checkout overflows at ' + width);
+            }
+            await evaluate(`(() => {
+                const fields = {
+                    'sender-name': 'Browser Sender', 'sender-bank': 'Browser Bank',
+                    'transfer-time': new Date(Date.now() - 300000).toISOString().slice(0, 16)
+                };
+                for (const [id, value] of Object.entries(fields)) {
+                    const input = document.getElementById(id);
+                    input.value = value;
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            })()`);
+            await evaluate(`${button('Submit transfer details')}.click()`);
+            await until(() => contains('Your registration is still pending'), 'Payment submission did not remain pending');
+            assert.equal(await contains('1234567890'), false);
+            await navigate('/dashboard/manual-payments');
+            await until(() => contains('Awaiting Admin Confirmation'), 'Submitted request did not appear in the player list');
+            return;
+        }
         if (process.env.ALPHAMODE_PLAYER_PORTAL_BROWSER === 'true') {
             const pager = '.portal-pagination';
             const range = (from, to, total, path) => until(() => contains(`Showing ${from}–${to} of ${total} records`),
@@ -168,6 +213,187 @@ async function verify() {
         assert.equal(await contains('Draft tournaments'), false);
         await cdp.call('Network.clearBrowserCookies');
         await signIn(admin, process.env.ALPHAMODE_BROWSER_TEST_ADMIN_PASSWORD ?? password);
+        if (process.env.ALPHAMODE_RECONCILIATION_BROWSER === 'true') {
+            const path = '/admin/payments/reconciliation';
+            await navigate(path);
+            await waitPath(path);
+            await until(() => contains('reconciliation-browser'), 'Unopened reconciliation credit did not load');
+            const click = text => until(() => evaluate(`(() => {
+                const button = Array.from(document.querySelectorAll('button')).find(item =>
+                    item.textContent.trim() === ${JSON.stringify(text)} && !item.disabled);
+                button?.click();
+                return Boolean(button);
+            })()`), 'Button did not become available: ' + text);
+            const set = (id, value) => evaluate(`(() => {
+                const field = document.getElementById(${JSON.stringify(id)});
+                field.value = ${JSON.stringify(value)};
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+            })()`);
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Reconciliation overflows at ' + width);
+            }
+            await click('Review');
+            await until(() => evaluate("!!document.getElementById('reconciliation-reason')"), 'Case review did not open');
+            assert.equal(await contains('1234567890'), false);
+            await set('reconciliation-reason', 'Open verified credit for review');
+            await click('Save case action');
+            await until(() => evaluate("document.getElementById('reconciliation-action')?.value === 'MarkRefundRequired'"),
+                'Opening case did not enable refund review');
+            await set('reconciliation-reason', 'External refund is required');
+            await click('Save case action');
+            await until(() => evaluate("!!document.getElementById('refund-confirmed')"), 'Refund confirmation form did not load');
+            await set('reconciliation-reason', 'Independent bank statement confirms the debit');
+            await set('refund-bank', '000102');
+            await set('refund-account', '0098765432');
+            await set('refund-reference', 'P4-BROWSER-DEBIT');
+            await set('refund-amount', '10');
+            await set('refund-posted', new Date(Date.now() - 300000).toISOString().slice(0, 19));
+            assert.equal(await evaluate("document.getElementById('refund-confirmed').validity.valueMissing"), true);
+            await evaluate("document.getElementById('refund-confirmed').click()");
+            await click('Save case action');
+            await until(() => contains('P4-BROWSER-DEBIT'), 'Refund did not appear in case history');
+            await until(() => contains('Partially refunded'), 'Case did not show partially refunded');
+            assert.equal(await contains('NGN 15.00'), true);
+            assert.equal(await contains('0098765432'), false);
+            const finishRefund = async () => {
+                await set('reconciliation-reason', 'Remaining debit confirmed independently');
+                await set('refund-bank', '000102');
+                await set('refund-account', '0098765432');
+                await set('refund-reference', 'P4-BROWSER-FINAL');
+                await set('refund-amount', '15');
+                await set('refund-posted', new Date(Date.now() - 300000).toISOString().slice(0, 19));
+                await evaluate("document.getElementById('refund-confirmed').click()");
+                await click('Save case action');
+            };
+            await until(() => evaluate("!!document.querySelector('#refund-amount') && document.querySelector('#refund-amount').max === '15.00' || document.querySelector('#refund-amount')?.max === '15'"),
+                'Final refund form did not refresh');
+            await finishRefund();
+            await until(() => contains('P4-BROWSER-FINAL'), 'Final refund was not recorded');
+            await cdp.call('Network.clearBrowserCookies');
+            await signIn(player);
+            await navigate('/dashboard/payments');
+            await waitPath('/dashboard/payments');
+            await until(() => contains('Refunded NGN 25.00'), 'Player payment history did not show the full refund');
+            assert.equal(await evaluate("document.querySelector('tbody .portal-status').textContent.trim()"), 'Refunded');
+            const transferPath = await evaluate("document.querySelector('tbody a[href^=\"/dashboard/manual-payment/\"]').getAttribute('href')");
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Payment history overflows at ' + width);
+            }
+            await navigate(transferPath);
+            await until(() => contains('Original verified credit') , 'Player transfer did not preserve the verified credit');
+            assert.equal(await evaluate("document.querySelector('.checkout-panel [role=status]').textContent.trim()"), 'Refunded');
+            assert.equal(await contains('Remaining reconciliation balance'), true);
+            assert.equal(await contains('0098765432') || await contains('1234567890'), false);
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Refunded checkout overflows at ' + width);
+            }
+            return;
+        }
+        if (process.env.ALPHAMODE_MANUAL_VERIFICATION_BROWSER === 'true') {
+            const path = '/admin/payments/verification';
+            await navigate(path);
+            await waitPath(path);
+            await until(() => contains('verification-browser-cup'), 'The submitted request did not render');
+            assert.equal(await contains('1234567890'), false);
+            assert.equal(await contains('7890'), true);
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Verification overflows at ' + width);
+            }
+            const click = text => until(() => evaluate(`(() => {
+                const button = Array.from(document.querySelectorAll('button')).find(item =>
+                    item.textContent.trim() === ${JSON.stringify(text)} && !item.disabled);
+                button?.click();
+                return Boolean(button);
+            })()`), 'Button did not become available: ' + text);
+            const set = (id, value) => evaluate(`(() => {
+                const field = document.getElementById(${JSON.stringify(id)});
+                field.value = ${JSON.stringify(value)};
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+            })()`);
+            await click('Review');
+            await until(() => contains('Fixture payer'), 'Player evidence did not display');
+            await set('verification-note', 'Matched against the bank statement');
+            await set('bank-transaction', 'BROWSER-CREDIT-01');
+            await set('credited-amount', '25');
+            await set('credited-currency', 'NGN');
+            await set('bank-posted', new Date(Date.now() - 300000).toISOString().slice(0, 19));
+            assert.equal(await evaluate("document.getElementById('independent-confirmed').validity.valueMissing"), true);
+            await evaluate("document.getElementById('independent-confirmed').click()");
+            await click('Save decision');
+            await until(() => contains('Verification decision saved.'), 'The independent bank credit did not save');
+            await until(() => contains('BROWSER-CREDIT-01'), 'The saved bank credit did not appear in the review');
+            await until(() => contains('Verified · Registered'), 'The registered fulfilment state did not appear');
+            await evaluate(`(() => {
+                const select = document.querySelector('option[value="Expired"]').closest('select');
+                select.value = 'Expired';
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            })()`);
+            await click('Apply filters');
+            await until(() => contains('verification-expired-no-evidence'), 'Expired request without evidence did not appear');
+            await click('Review');
+            await until(() => contains('No player submissions.'), 'No-evidence review did not load');
+            await set('verification-note', 'Matched an independently verified late credit');
+            await set('bank-transaction', 'BROWSER-LATE-NO-EVIDENCE');
+            await set('credited-amount', '25');
+            await set('credited-currency', 'NGN');
+            await set('bank-posted', new Date(Date.now() - 300000).toISOString().slice(0, 19));
+            await evaluate("document.getElementById('independent-confirmed').click()");
+            await click('Save decision');
+            await until(() => contains('Verification decision saved.'), 'Late credit was not confirmed');
+            await until(() => contains('Verified · Registered'), 'Late payment did not register the eligible player');
+            await until(() => contains('BROWSER-LATE-NO-EVIDENCE'), 'Late credit reference is missing');
+            assert.equal(await contains('No player submissions.'), true);
+            return;
+        }
+        if (process.env.ALPHAMODE_MANUAL_CHECKOUT_BROWSER === 'true') {
+            await navigate('/dashboard/tournaments');
+            await waitPath('/dashboard/tournaments');
+            const button = text => `Array.from(document.querySelectorAll('button')).find(item =>
+                item.textContent.trim().startsWith(${JSON.stringify(text)}) && !item.disabled)`;
+            await until(() => evaluate(`(() => { const start = ${button('Start bank transfer')}; start?.click(); return !!start; })()`),
+                'The paid tournament registration action did not render');
+            await until(() => evaluate("location.pathname.startsWith('/dashboard/manual-payment/')"),
+                'The paid tournament did not open checkout');
+            await until(() => contains('Awaiting Payment'), 'Checkout did not load the transfer request');
+            assert.equal(await contains('Checkout Test Bank'), true);
+            assert.equal(await contains('Fixture Holder'), true);
+            assert.equal(await contains('1234567890'), true);
+            assert.equal(await contains('NGN 250.00'), true);
+            assert.equal(await evaluate(`Boolean(${button('Copy reference')}) && Boolean(${button('Copy account number')})`), true);
+            const origin = new URL(app).origin;
+            await cdp.call('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+            await evaluate(`${button('Copy account number')}.click()`);
+            await until(() => evaluate("navigator.clipboard.readText().then(text => text === '1234567890')"),
+                'The copy account number button did not copy the displayed number');
+            await evaluate(`${button('Copy reference')}.click()`);
+            await until(() => evaluate("navigator.clipboard.readText().then(text => /^AM-[A-Z2-9]{12}$/.test(text))"),
+                'The copy reference button did not copy the displayed reference');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Checkout overflows at ' + width);
+            }
+            await evaluate(`(() => {
+                const fields = {
+                    'sender-name': 'Browser Sender', 'sender-bank': 'Browser Bank',
+                    'transfer-time': new Date(Date.now() - 300000).toISOString().slice(0, 16)
+                };
+                for (const [id, value] of Object.entries(fields)) {
+                    const input = document.getElementById(id);
+                    input.value = value;
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            })()`);
+            await evaluate(`${button('Submit transfer details')}.click()`);
+            await until(() => contains('Your registration is still pending'), 'Payment submission did not remain pending');
+            assert.equal(await contains('1234567890'), false);
+            await navigate('/dashboard/manual-payments');
+            await until(() => contains('Awaiting Admin Confirmation'), 'Submitted request did not appear in the player list');
+            return;
+        }
         if (process.env.ALPHAMODE_PLAYER_PORTAL_BROWSER === 'true') {
             await navigate('/dashboard/payments');
             await waitPath('/dashboard/payments');
@@ -181,6 +407,46 @@ async function verify() {
         const dashboardSurface = await evaluate("getComputedStyle(document.querySelector('.adm-panel')).backgroundColor");
         const dashboardBackground = await evaluate("getComputedStyle(document.querySelector('.adm-shell')).backgroundColor");
         assert.equal(dashboardSurface, 'rgb(255, 255, 255)');
+        const admissionTournament = process.env.ALPHAMODE_LEAGUE_ADMISSION_BROWSER_TOURNAMENT;
+        if (admissionTournament) {
+            const path = '/admin/tournaments/' + admissionTournament + '/participants';
+            await navigate(path);
+            await waitPath(path);
+            const panel = '[aria-label="League direct admission"]';
+            const clickAdmission = label => evaluate(`Array.from(document.querySelectorAll('${panel} button'))
+                .find(button => button.textContent.trim() === ${JSON.stringify(label)})?.click()`);
+            const fill = (selector, value) => evaluate(`(() => {
+                const input = document.querySelector(${JSON.stringify(selector)});
+                input.value = ${JSON.stringify(value)};
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+            await until(() => evaluate(`!!document.querySelector('${panel} input[type=search]')`), 'Direct admission panel did not render');
+            await fill(panel + ' input[type=search]', 'DirectPlayer');
+            await until(() => evaluate(`Array.from(document.querySelectorAll('${panel} button'))
+                .some(button => button.textContent.trim() === 'Search players' && !button.disabled)`), 'Player search did not become interactive');
+            await clickAdmission('Search players');
+            await until(() => evaluate(`document.querySelectorAll('${panel} input[type=checkbox]').length >= 2`), 'Player search did not render');
+            await evaluate(`Array.from(document.querySelectorAll('${panel} input[type=checkbox]'))
+                .filter(input => /DirectPlayer0[34]/.test(input.closest('label').textContent))
+                .forEach(input => input.click())`);
+            await until(() => contains('2 selected'), 'Both players were not selected');
+            await clickAdmission('Preview batch');
+            await until(() => contains('Selected 2 players but only 1 direct places are available'), 'Capacity preview did not reject both players');
+            await evaluate(`document.querySelector('${panel} [aria-label="Remove DirectPlayer04"]').click()`);
+            await fill(panel + ' textarea', 'Browser verification of direct league admission');
+            await clickAdmission('Preview batch');
+            await until(() => evaluate(`Array.from(document.querySelectorAll('${panel} button'))
+                .some(button => button.textContent.trim() === 'Confirm admission' && !button.disabled)`), 'Admission confirmation did not become available');
+            await clickAdmission('Confirm admission');
+            await until(() => contains('1 player(s) registered.'), 'Direct admission did not complete');
+            await until(() => contains('0 direct places available'), 'Remaining places did not refresh');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+                await delay(80);
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, path + ' overflows at ' + width);
+            }
+            console.log('Authenticated Admin direct admission passed search, bulk validation, confirmation, and four viewport widths.');
+        }
         const artifacts = process.env.ALPHAMODE_ADMIN_UI_SCREENSHOTS;
         if (artifacts) await mkdir(artifacts, { recursive: true });
         for (let index = 0; index < tournaments.length; index++) {
@@ -334,6 +600,6 @@ async function verify() {
 }
 
 verify().catch(error => {
-    console.error(error.message);
+    console.error(error.stack ?? error.message);
     process.exitCode = 1;
 });

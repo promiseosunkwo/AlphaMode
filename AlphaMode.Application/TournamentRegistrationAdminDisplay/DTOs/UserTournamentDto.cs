@@ -31,6 +31,7 @@ namespace AlphaMode.Application.TournamentRegistration.DTOs
         public DateTime? RegistrationDeadline { get; set; }
 
         public decimal EntryFee { get; set; }
+        public bool HasManualPaymentSettings { get; set; }
 
         public decimal PrizePool { get; set; }
 

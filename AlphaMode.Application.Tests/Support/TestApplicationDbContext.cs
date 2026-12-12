@@ -31,6 +31,32 @@ internal sealed class TestApplicationDbContext : DbContext, IApplicationDbContex
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public DbSet<ReceivingBankAccount> ReceivingBankAccounts => Set<ReceivingBankAccount>();
+    public DbSet<ReceivingBankAccountRevision> ReceivingBankAccountRevisions => Set<ReceivingBankAccountRevision>();
+    public DbSet<ReceivingBankAccountVerification> ReceivingBankAccountVerifications => Set<ReceivingBankAccountVerification>();
+    public DbSet<TournamentManualPaymentSettings> TournamentManualPaymentSettings => Set<TournamentManualPaymentSettings>();
+    public DbSet<TournamentEntryHold> TournamentEntryHolds => Set<TournamentEntryHold>();
+    public DbSet<ManualPaymentRequest> ManualPaymentRequests => Set<ManualPaymentRequest>();
+    public DbSet<ManualTransferSubmission> ManualTransferSubmissions => Set<ManualTransferSubmission>();
+    public DbSet<ManualPaymentDecision> ManualPaymentDecisions => Set<ManualPaymentDecision>();
+    public DbSet<BankReceiptClaim> BankReceiptClaims => Set<BankReceiptClaim>();
+    public DbSet<ManualPaymentReconciliationCase> ManualPaymentReconciliationCases => Set<ManualPaymentReconciliationCase>();
+    public DbSet<ManualPaymentReconciliationEvent> ManualPaymentReconciliationEvents => Set<ManualPaymentReconciliationEvent>();
+
+    public DbSet<LeagueSeason> LeagueSeasons => Set<LeagueSeason>();
+    public DbSet<LeagueTier> LeagueTiers => Set<LeagueTier>();
+    public DbSet<LeagueMembership> LeagueMemberships => Set<LeagueMembership>();
+    public DbSet<QualificationRule> QualificationRules => Set<QualificationRule>();
+    public DbSet<LeagueQualificationRun> LeagueQualificationRuns => Set<LeagueQualificationRun>();
+    public DbSet<LeagueQualificationCandidate> LeagueQualificationCandidates => Set<LeagueQualificationCandidate>();
+    public DbSet<LeagueTransferRequest> LeagueTransferRequests => Set<LeagueTransferRequest>();
+    public DbSet<LeagueTransferLeg> LeagueTransferLegs => Set<LeagueTransferLeg>();
+    public DbSet<LeagueSeatReservation> LeagueSeatReservations => Set<LeagueSeatReservation>();
+    public DbSet<TournamentInvitation> TournamentInvitations => Set<TournamentInvitation>();
+    public DbSet<MembershipTransferHistory> MembershipTransferHistory => Set<MembershipTransferHistory>();
+    public DbSet<LeagueUnderfilledApproval> LeagueUnderfilledApprovals => Set<LeagueUnderfilledApproval>();
+    public DbSet<LeagueNotificationOutbox> LeagueNotificationOutbox => Set<LeagueNotificationOutbox>();
     public DbSet<TournamentStanding> TournamentStandings => Set<TournamentStanding>();
     public DbSet<FootballRatingHistory> FootballRatingHistories => Set<FootballRatingHistory>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)

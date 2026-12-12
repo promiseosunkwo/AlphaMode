@@ -43,6 +43,32 @@ public interface IApplicationDbContext
 
     DbSet<AuditLog> AuditLogs { get; }
 
+    DbSet<ReceivingBankAccount> ReceivingBankAccounts { get; }
+    DbSet<ReceivingBankAccountRevision> ReceivingBankAccountRevisions { get; }
+    DbSet<ReceivingBankAccountVerification> ReceivingBankAccountVerifications { get; }
+    DbSet<TournamentManualPaymentSettings> TournamentManualPaymentSettings { get; }
+    DbSet<TournamentEntryHold> TournamentEntryHolds { get; }
+    DbSet<ManualPaymentRequest> ManualPaymentRequests { get; }
+    DbSet<ManualTransferSubmission> ManualTransferSubmissions { get; }
+    DbSet<ManualPaymentDecision> ManualPaymentDecisions { get; }
+    DbSet<BankReceiptClaim> BankReceiptClaims { get; }
+    DbSet<ManualPaymentReconciliationCase> ManualPaymentReconciliationCases { get; }
+    DbSet<ManualPaymentReconciliationEvent> ManualPaymentReconciliationEvents { get; }
+
+    DbSet<LeagueSeason> LeagueSeasons { get; }
+    DbSet<LeagueTier> LeagueTiers { get; }
+    DbSet<LeagueMembership> LeagueMemberships { get; }
+    DbSet<QualificationRule> QualificationRules { get; }
+    DbSet<LeagueQualificationRun> LeagueQualificationRuns { get; }
+    DbSet<LeagueQualificationCandidate> LeagueQualificationCandidates { get; }
+    DbSet<LeagueTransferRequest> LeagueTransferRequests { get; }
+    DbSet<LeagueTransferLeg> LeagueTransferLegs { get; }
+    DbSet<LeagueSeatReservation> LeagueSeatReservations { get; }
+    DbSet<TournamentInvitation> TournamentInvitations { get; }
+    DbSet<MembershipTransferHistory> MembershipTransferHistory { get; }
+    DbSet<LeagueUnderfilledApproval> LeagueUnderfilledApprovals { get; }
+    DbSet<LeagueNotificationOutbox> LeagueNotificationOutbox { get; }
+
     DbSet<TournamentStanding> TournamentStandings { get;}
 
     DbSet<FootballRatingHistory> FootballRatingHistories { get; }

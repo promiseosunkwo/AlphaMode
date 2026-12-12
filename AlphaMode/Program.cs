@@ -36,6 +36,7 @@ builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuth
 
 //background services
 builder.Services.AddHostedService<TournamentLifecycleBackgroundService>();
+builder.Services.AddHostedService<ManualPaymentExpiryWorker>();
 
 
 
@@ -43,6 +44,8 @@ builder.Services.AddHostedService<TournamentLifecycleBackgroundService>();
 builder.Services.AddSingleton(new QualificationOptions(builder.Configuration.GetValue<bool>(QualificationOptions.ConfigurationKey)));
 builder.Services.AddSingleton(new ChampionshipResultOptions(builder.Configuration.GetValue<bool>(ChampionshipResultOptions.ConfigurationKey)));
 builder.Services.AddApplication();
+builder.Services.AddScoped<AlphaMode.Application.Payments.IManualPaymentAuthorization, ManualPaymentAuthorization>();
+builder.Services.AddScoped<AlphaMode.Application.Leagues.Interfaces.ILeagueAuthorization, LeagueAuthorization>();
 builder.Services.AddScoped<AlphaMode.Application.Tournaments.Services.IQualificationAdministrator, AlphaMode.Services.QualificationAdministrator>();
 builder.Services.AddInfrastructure(builder.Configuration);
 

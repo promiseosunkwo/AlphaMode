@@ -23,6 +23,8 @@
                   Description="View your tournament entry payments and transaction history." />
 
 
+<p><a class="portal-button subtle" href="/dashboard/manual-payments">Bank transfer requests</a></p>
+
 @if (isLoading)
 {
     <PortalSkeleton Label="Loading payments" Columns="5" />
@@ -94,14 +96,34 @@ else
 
                         <td role="cell">
                             <span class="payment-label" aria-hidden="true">Status</span>
-                            <span class="@GetStatusClass(payment.Status)">
-                                @payment.Status
+                            <span class="@(payment.ManualFinancial?.ReconciliationBalance is { } balance ?
+                                (balance > 0 ? "portal-status pending" : "portal-status") : GetStatusClass(payment.Status))">
+                                @(payment.ManualFinancial?.Label ?? payment.Status.ToString())
                             </span>
+                            @if (payment.ManualFinancial is { } financial)
+                            {
+                                @if (financial.RefundedAmount > 0)
+                                {
+                                    <small>Refunded @financial.Currency @financial.RefundedAmount.ToString("N2")</small>
+                                }
+                                @if (financial.ReconciliationBalance is > 0)
+                                {
+                                    <small>Reconciliation balance @financial.Currency @financial.ReconciliationBalance.Value.ToString("N2")</small>
+                                }
+                                @if (payment.RegistrationStatus is { } registration)
+                                {
+                                    <small>Current registration · @registration</small>
+                                }
+                            }
                         </td>
 
                         <td role="cell" class="payment-action">
 
-                            @if (payment.Status == PaymentStatus.Pending && payment.TournamentRegistrationId.HasValue)
+                            @if (payment.ManualRequestId is { } requestId)
+                            {
+                                <a class="portal-button subtle" href="@($"/dashboard/manual-payment/{requestId}")">View transfer</a>
+                            }
+                            else if (payment.Status == PaymentStatus.Pending && payment.TournamentRegistrationId.HasValue)
                             {
                                 <button type="button"
                                         class="portal-button primary"

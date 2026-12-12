@@ -1,0 +1,11 @@
+# Manual transfer data protection
+
+P1 uses a required six-digit Nigerian NIBSS Instant Payment institution code as the canonical bank namespace. The value is entered and independently confirmed by an Admin. Leading zeros are preserved. Bank names are display labels. Before real-account onboarding, validate codes against a controlled list of receiving institutions maintained from authoritative data. P1 validates the format and repeated confirmation. It does not authenticate directory membership or connect to a bank.
+
+SQL stores full account numbers in account revisions and immutable request snapshots. P1 does not use application field encryption. Require and verify encryption at rest for the database, transaction logs, and backups before storing real account data. Limit database, export, and backup access to authorized operators. If the deployment's threat model includes privileged database access, approve field encryption and a keyed lookup design before live use. The account-number SHA-256 fingerprint is a uniqueness aid. It is not encryption or anonymization.
+
+Admin summaries and history show masked numbers or omit the number entirely. Full numbers are accepted on account entry and independent verification. Future player checkout may return the snapshot only to the request owner. Keep raw account numbers, receipt references, verification evidence and submitted sender data out of audit reasons, logs, and notification payloads. Use opaque case identifiers for evidence and never paste credentials or statement text into reference or reason fields.
+
+Restrict evidence to authorized reviewers. Phase P2 receipts require private storage, owner and reviewer authorization, short-lived access, size and type validation, and malware scanning. Do not publish receipt links as part of payment records or notifications.
+
+Before live use, approve separate retention periods for statements and receipt files, player evidence, account revisions, and settlement and audit history. Preserve revisions while referenced, retain receipt deduplication keys and necessary settlement history, and delete attachments after the approved retention period unless a dispute or hold requires preservation. P1 implements neither retention jobs nor attachment upload.

@@ -1,0 +1,330 @@
+@page "/admin/payments/verification"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Payments
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@using AlphaMode.Domain.Enums
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Payments &amp; Verification | AlphaMode</PageTitle>
+<AdminPageHeader Title="Payments & Verification" Description="Review manual transfers, record verified bank credits and find registrations that require reconciliation." />
+
+<p><a class="adm-button secondary" href="/admin/payments/reconciliation">Open reconciliation workspace</a></p>
+
+@if (notice is not null)
+{
+    <p class="adm-panel" role="status">@notice</p>
+}
+@if (error is not null)
+{
+    <p class="adm-panel" role="alert">@error</p>
+}
+
+<section class="adm-panel" aria-label="Payment requests">
+    <form class="verification-fields" @onsubmit="ApplyFiltersAsync" @onsubmit:preventDefault>
+        <label>Tournament <input maxlength="120" @bind="tournament" /></label>
+        <label>Player name, username, or GamerTag <input maxlength="120" @bind="player" /></label>
+        <label>Payment reference <input maxlength="20" @bind="reference" /></label>
+        <label>
+            Receiving account
+            <select @bind="receivingAccount">
+                <option value="">All accounts</option>
+                @foreach (var account in accounts)
+                {
+                    <option value="@account.Id">@account.Label</option>
+                }
+            </select>
+        </label>
+        <label>
+            Settlement status
+            <select @bind="status">
+                <option value="">All statuses</option>
+                @foreach (var item in Enum.GetValues<ManualTransferStatus>())
+                {
+                    <option value="@item">@StatusLabel(item)</option>
+                }
+            </select>
+        </label>
+        <label>
+            Fulfilment
+            <select @bind="fulfilment">
+                <option value="">All outcomes</option>
+                @foreach (var item in Enum.GetValues<ManualPaymentFulfilmentStatus>())
+                {
+                    <option value="@item">@FulfilmentLabel(item)</option>
+                }
+            </select>
+        </label>
+        <label>Issued from (UTC) <input type="date" @bind="from" /></label>
+        <label>Issued through (UTC) <input type="date" @bind="through" /></label>
+        <button class="adm-button primary" type="submit" disabled="@busy">Apply filters</button>
+        <button class="adm-button secondary" type="button" disabled="@busy" @onclick="ShowReconciliationAsync">Review Registration Pending</button>
+    </form>
+    @if (busy && !loaded)
+    {
+        <PortalSkeleton Label="Loading bank transfers" />
+    }
+    else if (loaded && rows.Items.Count == 0)
+    {
+        <EmptyState Title="No matching payment requests" Message="Change the filters to review other payment requests." />
+    }
+    else if (rows.Items.Count > 0)
+    {
+        <div class="adm-table-wrap">
+            <table class="adm-table">
+                <thead>
+                    <tr><th scope="col">Request</th><th scope="col">Player</th><th scope="col">Receiving account</th>
+                        <th scope="col">Amount</th><th scope="col">Hold deadline</th><th scope="col">Settlement</th>
+                        <th scope="col">Fulfilment</th><th scope="col">Action</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in rows.Items)
+                    {
+                        <tr @key="row.Id">
+                            <td><strong>@row.Tournament</strong><small>@row.Reference</small></td>
+                            <td>@row.GamerTag</td><td>@row.Bank · •••• @row.AccountEnding</td>
+                            <td>@row.Currency @row.Amount.ToString("N2")</td><td>@Utc(row.HoldDeadline)</td>
+                            <td>@StatusLabel(row.Status)</td><td>@FulfilmentLabel(row.Fulfilment)</td>
+                            <td><button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => OpenAsync(row.Id)"
+                                        aria-label="@($"Review {row.Reference}")">Review</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Pagination CurrentPage="rows.Page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize" PageSizeChanged="ChangeSizeAsync"
+                    TotalItems="rows.TotalCount" IsBusy="busy" AriaLabel="Payment request pages" />
+    }
+</section>
+
+@if (detail is { } selected)
+{
+    <section class="adm-panel review-panel" aria-label="Payment verification detail">
+        <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => detail = null">Close review</button>
+        <h2>@selected.Request.Reference</h2>
+        <p>@selected.Request.Tournament · @selected.Request.GamerTag · @selected.Request.Currency @selected.Request.Amount.ToString("N2")</p>
+        <p>@StatusLabel(selected.Request.Status) · @FulfilmentLabel(selected.Request.Fulfilment)</p>
+        @if (selected.ReconciliationReason is { } issue)
+        {
+            <p><strong>Registration pending</strong> @issue</p>
+            @if (selected.Credit is { } pendingCredit)
+            {
+                <a class="adm-button secondary" href="@($"/admin/payments/reconciliation?receipt={pendingCredit.ReceiptId}")">Review Registration Pending</a>
+            }
+        }
+        @if (selected.Credit is { } credit)
+        {
+            <h3>Verified bank credit</h3>
+            <p>@credit.TransactionId · @credit.Currency @credit.Amount.ToString("N2")</p>
+            <p>Posted @Utc(credit.PostedAt) · Verified @Utc(credit.VerifiedAt)</p>
+        }
+
+        <h3>Player submissions</h3>
+        @if (selected.Evidence.Count == 0)
+        {
+            <p>No player submissions.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var evidence in selected.Evidence)
+                {
+                    <li>@evidence.Name · @evidence.Bank · Transfer @Utc(evidence.TransferTime) · Submitted @Utc(evidence.SubmittedAt)</li>
+                }
+            </ul>
+        }
+        <h3>Decision history</h3>
+        @if (selected.Decisions.Count == 0)
+        {
+            <p>No verification decisions.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var item in selected.Decisions)
+                {
+                    <li><strong>@DecisionLabel(item.Kind)</strong> · @item.Actor · @Utc(item.At)<br />@item.Reason
+                        @if (!string.IsNullOrWhiteSpace(item.PlayerMessage))
+                        {
+                            <p>Player follow-up · @item.PlayerMessage</p>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+
+        @if (selected.Request.Status is ManualTransferStatus.AwaitingTransfer or ManualTransferStatus.Submitted or
+            ManualTransferStatus.NeedsInformation or ManualTransferStatus.Expired or ManualTransferStatus.Rejected)
+        {
+            <form class="verification-fields decision-fields" @onsubmit="DecideAsync" @onsubmit:preventDefault>
+                <label>
+                    Decision
+                    <select id="verification-decision" @bind="decision">
+                        <option value="@ManualPaymentDecisionKind.Approve">Confirm Payment</option>
+                        @if (selected.Evidence.Count > 0 && selected.Request.Status is not
+                            (ManualTransferStatus.Rejected or ManualTransferStatus.AwaitingTransfer))
+                        {
+                            <option value="@ManualPaymentDecisionKind.Reject">Reject Submission</option>
+                        }
+                        @if (selected.Evidence.Count > 0 && selected.Request.Status == ManualTransferStatus.Submitted)
+                        {
+                            <option value="@ManualPaymentDecisionKind.RequestInformation">Request Information</option>
+                        }
+                    </select>
+                </label>
+                <label>Verification note <textarea id="verification-note" required maxlength="500" @bind="reason"></textarea></label>
+                @if (decision == ManualPaymentDecisionKind.Approve)
+                {
+                    <p>Match the credit to this payment reference and original receiving account in your bank records.</p>
+                    <label>Bank transaction identifier <input id="bank-transaction" required maxlength="150" @bind="transactionId" /></label>
+                    <label>Actual amount <input id="credited-amount" required type="number" min="0.01" step="0.01" @bind="amount" /></label>
+                    <label>Credited currency <input id="credited-currency" required minlength="3" maxlength="3" @bind="currency" /></label>
+                    <label>Bank-posted time (UTC) <input id="bank-posted" required type="datetime-local" step="1" @bind="posted" /></label>
+                    <label class="independent-proof">
+                        <input id="independent-confirmed" type="checkbox" required @bind="independent" />
+                        I checked this credit in an independent banking source.
+                    </label>
+                }
+                @if (decision == ManualPaymentDecisionKind.RequestInformation)
+                {
+                    <label>What the player should clarify <textarea required maxlength="500" @bind="message"></textarea></label>
+                }
+                <button class="adm-button primary" type="submit" disabled="@busy">Save decision</button>
+            </form>
+        }
+    </section>
+}
+
+@code {
+    private PagedResult<ManualVerificationRow> rows = new();
+    private IReadOnlyList<VerificationAccount> accounts = [];
+    private ManualVerificationDetail? detail;
+    private ManualVerificationFilter filters = new();
+    private int pageSize = 10;
+    private string? tournament, player, reference, error, notice;
+    private Guid? receivingAccount;
+    private ManualTransferStatus? status = ManualTransferStatus.Submitted;
+    private ManualPaymentFulfilmentStatus? fulfilment;
+    private DateTime? from, through, posted;
+    private string? reason, transactionId, currency, message;
+    private decimal? amount;
+    private bool independent, busy, loaded;
+    private ManualPaymentDecisionKind decision = ManualPaymentDecisionKind.Approve;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        busy = true;
+        StateHasChanged();
+        await RunAsync(async service =>
+        {
+            var result = await service.AccountsAsync();
+            accounts = result.Value ?? [];
+            await ReadRowsAsync(service, 1);
+        });
+        StateHasChanged();
+    }
+
+    private Task ApplyFiltersAsync()
+    {
+        filters = new(tournament, receivingAccount, player, reference, status,
+            from.HasValue ? DateOnly.FromDateTime(from.Value) : null,
+            through.HasValue ? DateOnly.FromDateTime(through.Value) : null, fulfilment);
+        return ChangePageAsync(1);
+    }
+
+    private Task ShowReconciliationAsync()
+    {
+        status = ManualTransferStatus.Verified;
+        fulfilment = ManualPaymentFulfilmentStatus.ReconciliationRequired;
+        return ApplyFiltersAsync();
+    }
+
+    private Task ChangePageAsync(int page) => RunAsync(service => ReadRowsAsync(service, page));
+    private Task ChangeSizeAsync(int size)
+    {
+        pageSize = size;
+        return ChangePageAsync(1);
+    }
+
+    private async Task ReadRowsAsync(IManualVerificationService service, int page)
+    {
+        var result = await service.ListAsync(filters, page, pageSize);
+        rows = result.Value ?? new();
+        error = result.Error;
+        loaded = result.Succeeded;
+    }
+
+    private Task OpenAsync(Guid id) => RunAsync(async service =>
+    {
+        var result = await service.GetAsync(id);
+        detail = result.Value;
+        error = result.Error;
+        notice = null;
+        ResetDecision();
+    });
+
+    private Task DecideAsync() => RunAsync(async service =>
+    {
+        if (detail is null) return;
+        var id = detail.Request.Id;
+        var credit = posted.HasValue && amount.HasValue
+            ? new BankCreditVerification(transactionId, amount.Value, currency,
+                new DateTimeOffset(DateTime.SpecifyKind(posted.Value, DateTimeKind.Utc)), independent)
+            : null;
+        var result = await service.DecideAsync(id, decision, reason, credit, message);
+        if (!result.Succeeded)
+        {
+            error = result.Error;
+            return;
+        }
+
+        await ReadRowsAsync(service, Math.Max(1, rows.Page));
+        detail = (await service.GetAsync(id)).Value;
+        ResetDecision();
+        notice = result.Value!.Fulfilment == ManualPaymentFulfilmentStatus.ReconciliationRequired
+            ? "Payment Confirmed — Registration Pending" : "Verification decision saved.";
+    });
+
+    private void ResetDecision()
+    {
+        reason = transactionId = currency = message = null;
+        amount = null;
+        posted = null;
+        independent = false;
+        decision = ManualPaymentDecisionKind.Approve;
+    }
+
+    private async Task RunAsync(Func<IManualVerificationService, Task> action)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            await action(scope.ServiceProvider.GetRequiredService<IManualVerificationService>());
+        }
+        catch
+        {
+            error = "The verification workspace could not complete the request. Refresh and try again.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("dd MMM yyyy HH:mm:ss 'UTC'");
+    private static string StatusLabel(ManualTransferStatus value) => value switch
+    {
+        ManualTransferStatus.AwaitingTransfer => "Awaiting transfer",
+        ManualTransferStatus.NeedsInformation => "Needs information",
+        _ => value.ToString()
+    };
+    private static string FulfilmentLabel(ManualPaymentFulfilmentStatus value) => value == ManualPaymentFulfilmentStatus.ReconciliationRequired
+        ? "Registration Pending" : value.ToString();
+    private static string DecisionLabel(ManualPaymentDecisionKind value) => value == ManualPaymentDecisionKind.RequestInformation
+        ? "More information requested" : value.ToString();
+}

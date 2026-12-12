@@ -1,0 +1,132 @@
+@page "/dashboard/manual-payments"
+@layout AlphaMode.Components.Layout.UserLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Payments
+@using AlphaMode.Components.Sections.UserSectionComponents
+@inject IServiceScopeFactory ScopeFactory
+@inject NavigationManager Navigation
+
+<PageTitle>Bank transfer requests | AlphaMode</PageTitle>
+
+<BackNavigation Href="/dashboard/payments" Label="Back to payment history" />
+<PortalPageHeader Title="Bank transfer requests" Description="Track your transfers and pay for pending league admissions." />
+
+@if (loading)
+{
+    <PortalSkeleton Label="Loading bank transfer requests" Columns="3" />
+}
+else if (error is not null && rows.Items.Count == 0)
+{
+    <ErrorState Message="@error" OnRetry="ReloadAsync" />
+}
+else if (rows.Items.Count == 0)
+{
+    <div class="portal-empty-state"><h2>No bank transfer requests</h2></div>
+}
+else
+{
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    <section class="portal-panel" aria-label="Your bank transfer requests">
+        @foreach (var row in rows.Items)
+        {
+            <div class="compact-tournament">
+                <div>
+                    <strong>@row.Tournament</strong>
+                    <span>@(row.Financial?.Label ?? ManualPaymentCheckoutPage.StatusLabel(row.Status))</span>
+                    @if (row.Deadline is { } deadline)
+                    {
+                        <small>@ManualPaymentCheckoutPage.FormatDeadline(deadline)</small>
+                    }
+                </div>
+                @if (row.RequestId is { } requestId)
+                {
+                    <a class="portal-button subtle" href="@($"/dashboard/manual-payment/{requestId}")">View request @row.Reference</a>
+                }
+                else
+                {
+                    <button type="button" class="portal-button primary" disabled="@issuing" @onclick="() => IssueAsync(row.TournamentId)">Start bank transfer</button>
+                }
+            </div>
+        }
+    </section>
+    <Pagination IsPortal="true" CurrentPage="rows.Page" CurrentPageChanged="LoadAsync"
+                PageSize="pageSize" PageSizeChanged="ChangeSizeAsync" TotalItems="rows.TotalCount"
+                IsBusy="loading" AriaLabel="Bank transfer request pages" />
+}
+
+@code {
+    private PagedResult<PlayerManualPayment> rows = new();
+    private int pageSize = 10;
+    private bool loading = true;
+    private bool issuing;
+    private string? error;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        await LoadAsync(1);
+        StateHasChanged();
+    }
+
+    private Task ReloadAsync() => LoadAsync(Math.Max(1, rows.Page));
+
+    private Task ChangeSizeAsync(int size)
+    {
+        pageSize = size;
+        return LoadAsync(1);
+    }
+
+    private async Task LoadAsync(int page)
+    {
+        loading = true;
+        error = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualCheckoutService>().ListAsync(page, pageSize);
+            rows = result.Value ?? new();
+            error = result.Error;
+        }
+        catch
+        {
+            rows = new();
+            error = "Unable to load your bank transfer requests. Please retry.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task IssueAsync(Guid tournamentId)
+    {
+        if (issuing)
+            return;
+
+        issuing = true;
+        error = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualCheckoutService>().IssueAsync(tournamentId);
+            if (result.Succeeded)
+                Navigation.NavigateTo($"/dashboard/manual-payment/{result.Value}");
+            else
+                error = result.Error;
+        }
+        catch
+        {
+            error = "Unable to start your bank transfer. Please retry.";
+        }
+        finally
+        {
+            issuing = false;
+        }
+    }
+}

@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.Payments.DTOs
 {
@@ -23,6 +23,10 @@ namespace AlphaMode.Application.Payments.DTOs
         public string Currency { get; set; } = "NGN";
 
         public PaymentStatus Status { get; set; }
+
+        public Guid? ManualRequestId { get; set; }
+
+        public PlayerManualFinancialStatus? ManualFinancial { get; set; }
 
         public PaymentType Type { get; set; }
 

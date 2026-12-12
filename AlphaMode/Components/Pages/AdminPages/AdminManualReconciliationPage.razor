@@ -1,0 +1,296 @@
+@page "/admin/payments/reconciliation"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Payments
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@using AlphaMode.Domain.Enums
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>Payment reconciliation | AlphaMode</PageTitle>
+<AdminPageHeader Title="Payment reconciliation" Description="Resolve verified bank credits and record refunds already completed outside AlphaMode." />
+
+@if (error is not null) { <p class="adm-panel" role="alert">@error</p> }
+@if (notice is not null) { <p class="adm-panel" role="status">@notice</p> }
+
+@if (loaded)
+{
+    var ngn = totals.FirstOrDefault(x => x.Currency == "NGN") ?? new("NGN", 0, 0, 0, 0, 0);
+    <section class="adm-panel" aria-label="NGN bank transfer totals">
+        <h2>NGN bank transfer totals</h2>
+        <dl class="reconciliation-totals">
+            <div><dt>Gross verified credits</dt><dd>@Money(ngn.Currency, ngn.Verified)</dd></div>
+            <div><dt>Fulfilled into registrations</dt><dd>@Money(ngn.Currency, ngn.Fulfilled)</dd></div>
+            <div><dt>Awaiting reconciliation</dt><dd>@Money(ngn.Currency, ngn.AwaitingReconciliation)</dd></div>
+            <div><dt>Completed external refunds</dt><dd>@Money(ngn.Currency, ngn.Refunded)</dd></div>
+            <div><dt>Outstanding refund-required balances</dt><dd>@Money(ngn.Currency, ngn.OutstandingRefunds)</dd></div>
+        </dl>
+        @if (totals.Any(x => x.Currency != "NGN"))
+        {
+            <h3>Other currencies</h3>
+            <div class="adm-table-wrap">
+                <table class="adm-table">
+                    <thead><tr><th scope="col">Currency</th><th scope="col">Verified</th><th scope="col">Fulfilled</th>
+                        <th scope="col">Awaiting reconciliation</th><th scope="col">Refunded</th><th scope="col">Refund outstanding</th></tr></thead>
+                    <tbody>
+                        @foreach (var currency in totals.Where(x => x.Currency != "NGN"))
+                        {
+                            <tr><th scope="row">@currency.Currency</th><td>@currency.Verified.ToString("N2")</td>
+                                <td>@currency.Fulfilled.ToString("N2")</td><td>@currency.AwaitingReconciliation.ToString("N2")</td>
+                                <td>@currency.Refunded.ToString("N2")</td><td>@currency.OutstandingRefunds.ToString("N2")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+<section class="adm-panel" aria-label="Reconciliation cases">
+    <form class="reconciliation-fields" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault>
+        <label>Case state
+            <select @bind="selectedState">
+                <option value="">All cases</option>
+                @foreach (var state in Enum.GetValues<ManualPaymentReconciliationState>())
+                {
+                    <option value="@state">@Label(state)</option>
+                }
+            </select>
+        </label>
+        <button class="adm-button secondary" type="submit" disabled="@busy">Apply filter</button>
+    </form>
+    @if (busy && !loaded)
+    {
+        <PortalSkeleton Label="Loading reconciliation cases" />
+    }
+    else if (loaded && cases.Items.Count == 0)
+    {
+        <EmptyState Title="No reconciliation cases" Message="Verified credits requiring resolution appear here." />
+    }
+    else if (cases.Items.Count > 0)
+    {
+        <div class="adm-table-wrap">
+            <table class="adm-table">
+                <thead><tr><th scope="col">Payment</th><th scope="col">Player</th><th scope="col">Verified credit</th>
+                    <th scope="col">Verified at</th><th scope="col">State</th><th scope="col">Action</th></tr></thead>
+                <tbody>
+                    @foreach (var row in cases.Items)
+                    {
+                        <tr @key="row.ReceiptId">
+                            <td><strong>@row.Tournament</strong><small>@row.Reference</small></td><td>@row.Player</td>
+                            <td>@Money(row.Currency, row.Credit)</td><td>@Utc(row.VerifiedAt)</td><td>@Label(row.State)</td>
+                            <td><button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ReviewAsync(row.ReceiptId)"
+                                        aria-label="@($"Review {row.Reference}")">Review</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Pagination CurrentPage="cases.Page" CurrentPageChanged="ChangePageAsync" PageSize="pageSize" PageSizeChanged="ChangeSizeAsync"
+                    TotalItems="cases.TotalCount" IsBusy="busy" AriaLabel="Reconciliation case pages" />
+    }
+</section>
+
+@if (detail is { } active)
+{
+    <section class="adm-panel" aria-label="Reconciliation detail">
+        <button type="button" class="adm-button secondary" disabled="@busy" @onclick="CloseReview">Close review</button>
+        <h2>@active.Credit.Reference · @Label(active.Credit.State)</h2>
+        <p>@active.Credit.Tournament · @active.Credit.Player · @active.Bank •••• @active.AccountEnding</p>
+        <p>@active.OriginalReason</p>
+        <p>Bank credit @active.BankCreditReference · @Utc(active.BankPostedAt)</p>
+        <dl class="reconciliation-totals">
+            <div><dt>Verified credit</dt><dd>@Money(active.Credit.Currency, active.Credit.Credit)</dd></div>
+            <div><dt>Refunded</dt><dd>@Money(active.Credit.Currency, active.Refunded)</dd></div>
+            <div><dt>Remaining balance</dt><dd>@Money(active.Credit.Currency, active.Remaining)</dd></div>
+        </dl>
+        <h3>Case history</h3>
+        @if (active.History.Count == 0) { <p>No case actions recorded.</p> }
+        else
+        {
+            <ul>
+                @foreach (var item in active.History)
+                {
+                    <li><strong>@ActionLabel(item.Action)</strong> · @Label(item.Previous) → @Label(item.Result) · @Utc(item.At) · @item.Administrator
+                        <p>@item.Reason</p>
+                        @if (item.RefundAmount is { } amount)
+                        {
+                            <p>@Money(item.Currency!, amount) · @item.RefundReference · Debit bank @item.DebitBank · @Utc(item.BankPostedAt!.Value)</p>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (Actions(active.Credit.State) is { Length: > 0 } actions)
+        {
+            <form class="reconciliation-fields" @onsubmit="DecideAsync" @onsubmit:preventDefault>
+                <label>Action
+                    <select id="reconciliation-action" @bind="action">
+                        @foreach (var option in actions)
+                        {
+                            <option value="@option">@ActionLabel(option)</option>
+                        }
+                    </select>
+                </label>
+                <label>Reason <textarea id="reconciliation-reason" required maxlength="500" @bind="reason"></textarea></label>
+                @if (action == ManualPaymentReconciliationAction.RecordRefund)
+                {
+                    <label>Debit bank institution code <input id="refund-bank" required inputmode="numeric" minlength="6" maxlength="6" @bind="debitBank" /></label>
+                    <label>Debit account number <input id="refund-account" type="password" autocomplete="off" inputmode="numeric" required maxlength="25" @bind="accountNumber" /></label>
+                    <label>External refund reference <input id="refund-reference" required maxlength="150" @bind="refundReference" /></label>
+                    <label>Refund amount (@active.Credit.Currency) <input id="refund-amount" type="number" required min="0.01" max="@active.Remaining.ToString(System.Globalization.CultureInfo.InvariantCulture)" step="0.01" @bind="amount" /></label>
+                    <label>Bank-posted time (UTC) <input id="refund-posted" type="datetime-local" required step="1" @bind="posted" /></label>
+                    <label class="independent-debit">
+                        <input id="refund-confirmed" type="checkbox" required @bind="independentlyVerified" />
+                        I independently confirmed that this debit already left the bank account.
+                    </label>
+                }
+                <button class="adm-button primary" type="submit" disabled="@busy">Save case action</button>
+            </form>
+        }
+    </section>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "receipt")] public Guid? ReceiptId { get; set; }
+
+    private PagedResult<ReconciliationRow> cases = new();
+    private IReadOnlyList<ReconciliationCurrencyTotals> totals = [];
+    private ReconciliationDetail? detail;
+    private ManualPaymentReconciliationState? selectedState, filter;
+    private ManualPaymentReconciliationAction action;
+    private string? reason, debitBank, accountNumber, refundReference, error, notice;
+    private decimal? amount;
+    private DateTime? posted;
+    private bool loaded, busy, independentlyVerified;
+    private int pageSize = 10;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await RunAsync(async service =>
+        {
+            await RefreshAsync(service, 1);
+            if (ReceiptId is { } id)
+                await ReadDetailAsync(service, id);
+        });
+        StateHasChanged();
+    }
+
+    private async Task RefreshAsync(IManualReconciliationService service, int page)
+    {
+        var result = await service.TotalsAsync();
+        totals = result.Value ?? [];
+        var rows = await service.ListAsync(filter, page, pageSize);
+        cases = rows.Value ?? new();
+        error = rows.Error ?? result.Error;
+        loaded = rows.Succeeded && result.Succeeded;
+    }
+
+    private Task ApplyFilterAsync()
+    {
+        filter = selectedState;
+        return ChangePageAsync(1);
+    }
+    private Task ChangePageAsync(int page) => RunAsync(service => RefreshAsync(service, page));
+    private Task ChangeSizeAsync(int size)
+    {
+        pageSize = size;
+        return ChangePageAsync(1);
+    }
+
+    private Task ReviewAsync(Guid id) => RunAsync(service => ReadDetailAsync(service, id));
+
+    private async Task ReadDetailAsync(IManualReconciliationService service, Guid id)
+    {
+        var result = await service.GetAsync(id);
+        detail = result.Value;
+        error = result.Error;
+        notice = null;
+        ResetAction();
+    }
+
+    private void CloseReview()
+    {
+        detail = null;
+        ResetAction();
+    }
+
+    private Task DecideAsync() => RunAsync(async service =>
+    {
+        if (detail is not { } active) return;
+        var refund = action == ManualPaymentReconciliationAction.RecordRefund && amount.HasValue && posted.HasValue
+            ? new RecordedBankRefund(debitBank, null, refundReference, amount.Value, active.Credit.Currency,
+                new DateTimeOffset(DateTime.SpecifyKind(posted.Value, DateTimeKind.Utc)), independentlyVerified, accountNumber)
+            : null;
+        var saved = await service.DecideAsync(active.Credit.ReceiptId, action, reason, active.Version, refund);
+        accountNumber = null;
+        independentlyVerified = false;
+        if (!saved.Succeeded)
+        {
+            error = saved.Error;
+            return;
+        }
+        var refreshed = await service.GetAsync(active.Credit.ReceiptId);
+        detail = refreshed.Value;
+        ResetAction();
+        await RefreshAsync(service, Math.Max(1, cases.Page));
+        error ??= refreshed.Error;
+        notice = "Reconciliation action saved.";
+    });
+
+    private void ResetAction()
+    {
+        action = Actions(detail?.Credit.State).FirstOrDefault();
+        reason = debitBank = accountNumber = refundReference = null;
+        amount = null;
+        posted = null;
+        independentlyVerified = false;
+    }
+
+    private async Task RunAsync(Func<IManualReconciliationService, Task> operation)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            await operation(scope.ServiceProvider.GetRequiredService<IManualReconciliationService>());
+        }
+        catch
+        {
+            accountNumber = null;
+            independentlyVerified = false;
+            error = "The reconciliation workspace could not complete the request. Refresh to check the latest case history.";
+        }
+        finally { busy = false; }
+    }
+
+    private static ManualPaymentReconciliationAction[] Actions(ManualPaymentReconciliationState? state) => state switch
+    {
+        null => [ManualPaymentReconciliationAction.OpenCase],
+        ManualPaymentReconciliationState.Open => [ManualPaymentReconciliationAction.MarkRefundRequired, ManualPaymentReconciliationAction.ResolveByRegistration],
+        ManualPaymentReconciliationState.RefundRequired => [ManualPaymentReconciliationAction.RecordRefund, ManualPaymentReconciliationAction.ResolveByRegistration],
+        ManualPaymentReconciliationState.PartiallyRefunded => [ManualPaymentReconciliationAction.RecordRefund],
+        _ => []
+    };
+    private static string Label(ManualPaymentReconciliationState? state) => state switch
+    {
+        null => "Unopened",
+        ManualPaymentReconciliationState.RefundRequired => "Refund required",
+        ManualPaymentReconciliationState.PartiallyRefunded => "Partially refunded",
+        ManualPaymentReconciliationState.ResolvedByRegistration => "Resolved by registration",
+        _ => state.ToString()!
+    };
+    private static string ActionLabel(ManualPaymentReconciliationAction action) => action switch
+    {
+        ManualPaymentReconciliationAction.OpenCase => "Open case",
+        ManualPaymentReconciliationAction.MarkRefundRequired => "Mark refund required",
+        ManualPaymentReconciliationAction.RecordRefund => "Record Refund",
+        _ => "Resolve by registration"
+    };
+    private static string Money(string currency, decimal amount) => $"{currency} {amount:N2}";
+    private static string Utc(DateTimeOffset date) => date.UtcDateTime.ToString("dd MMM yyyy HH:mm:ss 'UTC'");
+}

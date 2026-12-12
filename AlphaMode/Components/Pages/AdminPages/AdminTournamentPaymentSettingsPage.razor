@@ -1,0 +1,115 @@
+@page "/admin/tournaments/{TournamentId:guid}/payment-settings"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Payments
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@using AlphaMode.Domain.Entities
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Tournament payment settings | AlphaMode</PageTitle>
+<AdminPageHeader Title="Tournament payment settings" Description="@view?.TournamentName" />
+<p><a class="adm-button secondary" href="@($"/admin/tournaments/{TournamentId}/participants")">Back to participants</a></p>
+
+@if (error is not null)
+{
+    <p role="alert">@error</p>
+}
+@if (notice is not null)
+{
+    <p role="status">@notice</p>
+}
+@if (view is null && busy)
+{
+    <PortalSkeleton Label="Loading payment settings" />
+}
+@if (view is { } current)
+{
+    <section class="adm-panel">
+        <p>Entry fee: @current.EntryFee.ToString("N2"). Update the fee in the tournament editor.</p>
+        <p>The selected receiving account determines the currency.</p>
+        @if (current.EligibleAccounts.Count == 0)
+        {
+            <p>No active, verified accounts are available. <a href="/admin/bank-accounts">Manage bank accounts</a></p>
+        }
+        <div class="adm-form-grid">
+            <label>Receiving account
+                <select @bind="revisionId" disabled="@busy">
+                    <option value="">Select an active verified account</option>
+                    @if (current.Settings is { } settings && !current.EligibleAccounts.Any(x => x.RevisionId == settings.AccountRevisionId))
+                    {
+                        <option value="@settings.AccountRevisionId" disabled>Previously assigned revision is unavailable</option>
+                    }
+                    @foreach (var account in current.EligibleAccounts)
+                    {
+                        <option value="@account.RevisionId">@account.Details.Nickname · @account.MaskedAccount · @account.Details.Currency</option>
+                    }
+                </select>
+            </label>
+            <label>Player payment window (hours) <input type="number" min="1" @bind="window" disabled="@busy" /></label>
+            <label>Verification grace (hours) <input type="number" min="0" @bind="grace" disabled="@busy" /></label>
+            <label class="span-2">Transfer instructions <textarea @bind="instructions" maxlength="1000" rows="3" disabled="@busy"></textarea></label>
+        </div>
+        <div class="adm-toolbar mt-3 flex-wrap">
+            <button type="button" class="adm-button primary" disabled="@(busy || current.EntryFee <= 0 || !current.EligibleAccounts.Any(x => x.RevisionId == revisionId))"
+                    @onclick="() => SaveAsync(false)">Save settings</button>
+            @if (current.Settings is not null)
+            {
+                <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => SaveAsync(true)">Unassign account</button>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter] public Guid TournamentId { get; set; }
+    private ManualTournamentSettingsView? view;
+    private Guid? revisionId;
+    private int window = ManualPaymentDefaults.PaymentWindowHours;
+    private int grace = ManualPaymentDefaults.VerificationGraceHours;
+    private string instructions = "";
+    private string? error, notice;
+    private bool busy = true;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualPaymentFoundationService>().GetTournamentAsync(TournamentId);
+            view = result.Value;
+            revisionId = view?.Settings?.AccountRevisionId;
+            window = view?.Settings?.PaymentWindowHours ?? ManualPaymentDefaults.PaymentWindowHours;
+            grace = view?.Settings?.VerificationGraceHours ?? ManualPaymentDefaults.VerificationGraceHours;
+            instructions = view?.Settings?.Instructions ?? "";
+            error = result.Error;
+        }
+        catch (Exception) { error = "Tournament payment settings are unavailable."; }
+        finally { busy = false; }
+    }
+
+    private async Task SaveAsync(bool remove)
+    {
+        if (busy || (!remove && !revisionId.HasValue)) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualPaymentFoundationService>().SaveTournamentAsync(
+                TournamentId, remove ? null : new(revisionId!.Value, window, grace, instructions));
+            if (!result.Succeeded) { error = result.Error; return; }
+            notice = remove ? "Receiving account unassigned." : "Payment settings saved.";
+            await LoadAsync();
+        }
+        catch (Exception) { error = "Payment settings could not be saved."; }
+        finally { busy = false; }
+    }
+}

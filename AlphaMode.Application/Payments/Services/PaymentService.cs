@@ -276,7 +276,11 @@ public class PaymentService : IPaymentService
                 .AsNoTracking()
                 .Where(x =>
                     x.Type == PaymentType.TournamentEntry &&
-                    x.Status == PaymentStatus.Completed)
+                    x.Status == PaymentStatus.Completed &&
+                    !_context.BankReceiptClaims.Any(claim => claim.PaymentId == x.Id &&
+                        (x.Currency != "NGN" || _context.ManualPaymentRequests.Any(request =>
+                            request.Id == claim.ManualPaymentRequestId &&
+                            request.FulfilmentStatus != ManualPaymentFulfilmentStatus.Registered))))
                 .SumAsync(
                     x => (decimal?)x.Amount,
                     cancellationToken)
@@ -911,6 +915,7 @@ public class PaymentService : IPaymentService
                 .Failure("Payment was not found.");
         }
 
+        await PopulateManualFinancialAsync(userId, [payment], cancellationToken);
         return Result<PlayerPaymentDto>
             .Success(payment);
     }
@@ -926,9 +931,12 @@ public class PaymentService : IPaymentService
                 TournamentName = x.Tournament == null ? string.Empty : x.Tournament.Name,
                 GameName = x.Tournament == null ? string.Empty : x.Tournament.Game.Name,
                 Amount = x.Amount, Currency = x.Currency, Status = x.Status,
+                RegistrationStatus = x.TournamentRegistration == null ? null : x.TournamentRegistration.Status,
                 TransactionReference = x.TransactionReference, CreatedDate = x.CreatedDate
             });
-        return Result<PagedResult<PlayerPaymentDto>>.Success(await PortalPaging.ReadAsync(rows, page, size, cancellationToken));
+        var results = await PortalPaging.ReadAsync(rows, page, size, cancellationToken);
+        await PopulateManualFinancialAsync(userId, results.Items, cancellationToken);
+        return Result<PagedResult<PlayerPaymentDto>>.Success(results);
     }
 
     public async Task<Result<IReadOnlyList<PlayerPaymentDto>>>GetPlayerPaymentsAsync(string userId,  CancellationToken cancellationToken = default)
@@ -1008,6 +1016,7 @@ public class PaymentService : IPaymentService
                 .ToListAsync(
                     cancellationToken);
 
+        await PopulateManualFinancialAsync(userId, payments, cancellationToken);
         return Result<IReadOnlyList<PlayerPaymentDto>>
             .Success(payments);
     }
@@ -1015,6 +1024,20 @@ public class PaymentService : IPaymentService
     // =====================================================
     // HELPERS
     // =====================================================
+
+    private async Task PopulateManualFinancialAsync(string ownerId, IReadOnlyList<PlayerPaymentDto> rows, CancellationToken token)
+    {
+        if (rows.Count == 0) return;
+        var ids = rows.Select(x => x.Id).ToArray();
+        var credits = await PlayerManualFinancialProjection.Credits(_context, ownerId)
+            .Where(x => ids.Contains(x.PaymentId)).ToDictionaryAsync(x => x.PaymentId, token);
+        foreach (var row in rows)
+        {
+            if (!credits.TryGetValue(row.Id, out var credit)) continue;
+            row.ManualRequestId = credit.RequestId;
+            row.ManualFinancial = credit.Describe();
+        }
+    }
 
     private async Task<string> GenerateUniqueReferenceAsync(
         CancellationToken cancellationToken)

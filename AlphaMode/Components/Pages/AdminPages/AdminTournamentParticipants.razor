@@ -56,6 +56,8 @@ else
 {
     <AdminTournamentHeader TournamentId="TournamentId" Title="@pageData.Tournament.TournamentName"
                            Description="@GetTournamentDescription()" Status="@pageData.Tournament.TournamentStatus.ToString()" />
+    <p><a class="adm-button secondary" href="@($"/admin/tournaments/{TournamentId}/payment-settings")">Payment settings</a></p>
+    <AdminLeagueDirectAdmission @key="TournamentId" TournamentId="TournamentId" Admitted="LoadAsync" />
 
 
     @* ============================================= *@
