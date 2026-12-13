@@ -1,3 +1,5 @@
+using AlphaMode.Application.Leagues;
+using AlphaMode.Application.Leagues.Interfaces;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.PlayerTournamentRegistrations.DTOs;
@@ -29,15 +31,19 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     private readonly QualificationRosterService _rosters;
     private readonly QualificationOptions _qualification;
     private readonly IQualificationAdministrator? _actor;
+    private readonly ILeagueTransaction? _leagueTransaction;
+    private readonly TimeProvider _clock;
 
     public TournamentRegistrationsService(IApplicationDbContext context, ITournamentPlayerRegistrationService playerRegistrationService,
-        QualificationRosterService rosters, QualificationOptions qualification, IQualificationAdministrator? actor = null)
+        QualificationRosterService rosters, QualificationOptions qualification, IQualificationAdministrator? actor = null, ILeagueTransaction? leagueTransaction = null, TimeProvider? clock = null)
     {
         _context = context;
         _playerRegistrationService = playerRegistrationService;
         _rosters = rosters;
         _qualification = qualification;
         _actor = actor;
+        _leagueTransaction = leagueTransaction;
+        _clock = clock ?? TimeProvider.System;
     }
 
 
@@ -313,6 +319,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     {
         if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, id, QualifyingRegistrationAction.Confirm, null, await _actor!.GetAdministratorIdAsync(), null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Confirm, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -359,6 +367,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     {
         if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, id, QualifyingRegistrationAction.CheckIn, null, await _actor!.GetAdministratorIdAsync(), null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.CheckIn, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -416,6 +426,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     {
         if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, id, QualifyingRegistrationAction.Withdraw, null, await _actor!.GetAdministratorIdAsync(), null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Withdraw, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -461,6 +473,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     {
         if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, id, QualifyingRegistrationAction.Cancel, null, await _actor!.GetAdministratorIdAsync(), null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(id, QualifyingRegistrationAction.Cancel, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -503,6 +517,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
     {
         if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, request.RegistrationId, QualifyingRegistrationAction.Disqualify, null, await _actor!.GetAdministratorIdAsync(), request.Reason, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(request.RegistrationId, QualifyingRegistrationAction.Disqualify, null, request.Reason, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -998,6 +1014,8 @@ public class TournamentRegistrationsService : ITournamentRegistrationService
         if (!await _actor.IsUserAsync(userId) && !await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
         if (string.IsNullOrWhiteSpace(userId)) return Result.Failure("User account could not be identified.");
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, registrationId, QualifyingRegistrationAction.CheckIn, userId, userId, null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.CheckIn, userId, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 

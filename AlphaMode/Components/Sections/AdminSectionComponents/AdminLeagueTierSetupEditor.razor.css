@@ -1,0 +1,12 @@
+fieldset {
+    min-inline-size: 0;
+}
+
+label {
+    min-inline-size: 0;
+}
+
+input,
+select {
+    max-inline-size: 100%;
+}

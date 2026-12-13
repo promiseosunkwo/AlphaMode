@@ -1,4 +1,4 @@
-﻿using AlphaMode.Application.Common.Interfaces;
+using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.TournamentStandings.DTOs;
 using AlphaMode.Application.TournamentStandings.Interfaces;
@@ -97,6 +97,9 @@ public class TournamentStandingsQueryService : ITournamentStandingsQueryService
         var standings = await _context.TournamentStandings
             .AsNoTracking()
             .Where(x => x.TournamentId == tournamentId)
+            .Where(x => !_context.Matches.Any(m => m.TournamentId == tournamentId && m.Status == MatchStatus.Cancelled) ||
+                _context.Matches.Any(m => m.TournamentId == tournamentId && m.Status != MatchStatus.Cancelled &&
+                    (m.PlayerOneId == x.PlayerId || m.PlayerTwoId == x.PlayerId)))
             .OrderByDescending(x => x.Points)
             .ThenByDescending(x => x.ScoreFor - x.ScoreAgainst)
             .ThenByDescending(x => x.ScoreFor)

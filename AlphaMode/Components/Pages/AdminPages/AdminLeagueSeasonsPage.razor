@@ -1,0 +1,329 @@
+@page "/admin/league-seasons"
+@page "/admin/league-seasons/{SeasonId:guid}"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Leagues.Interfaces
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Games.Interfaces
+@using AlphaMode.Application.Tournaments.DTOs
+@using AlphaMode.Application.Tournaments.Interfaces
+@using AlphaMode.Domain.Enums
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceScopeFactory ScopeFactory
+@inject NavigationManager Navigation
+
+<PageTitle>League seasons | AlphaMode</PageTitle>
+<AdminPageHeader Title="League seasons" Description="Configure both tiers and prepare each roster for fixtures." />
+
+@if (error is not null) { <p role="alert">@error</p> }
+@if (notice is not null) { <p role="status">@notice</p> }
+@if (loading) { <PortalSkeleton Label="Loading league seasons" /> }
+else if (SeasonId is null && !editing)
+{
+    <section class="adm-panel">
+        <button type="button" class="adm-button primary" @onclick="BeginCreate">Create season</button>
+        <div class="adm-form-grid">
+            <label>Game
+                <select @bind="gameFilter"><option value="">All games</option>
+                    @foreach (var game in games) { <option value="@game.Id">@game.Name</option> }
+                </select>
+            </label>
+            <label>State
+                <select @bind="stateFilter"><option value="">All states</option>
+                    @foreach (var state in Enum.GetValues<LeagueSeasonState>()) { <option value="@state">@state</option> }
+                </select>
+            </label>
+        </div>
+        @foreach (var season in seasons.Where(x => (gameFilter is null || x.GameId == gameFilter) && (stateFilter is null || x.State == stateFilter)))
+        {
+            <p><a href="@($"/admin/league-seasons/{season.Id}")">@season.Name</a> <span>@season.Code · @season.State</span></p>
+        }
+        @if (seasons.Count == 0) { <p>No league seasons yet.</p> }
+    </section>
+}
+else
+{
+    <a href="/admin/league-seasons" class="adm-button secondary">All league seasons</a>
+    @if (editing)
+    {
+        <form class="adm-panel" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <h2>@(SeasonId is null ? "Create season" : "Edit Draft season")</h2>
+            <div class="adm-form-grid">
+                <label>Game
+                    <select id="league-season-game" @bind="gameId" required disabled="@(SeasonId is not null || busy)">
+                        <option value="@Guid.Empty">Choose a game</option>
+                        @foreach (var game in games) { <option value="@game.Id">@game.Name</option> }
+                    </select>
+                </label>
+                <label>Season code <input @bind="code" required maxlength="40" /></label>
+                <label>Season name <input @bind="name" required maxlength="150" /></label>
+            </div>
+            <AdminLeagueTierSetupEditor Ordinal="1" Model="tierOne" GameId="gameId" Tournaments="tournaments" />
+            <AdminLeagueTierSetupEditor Ordinal="2" Model="tierTwo" GameId="gameId" Tournaments="tournaments" />
+            <button type="submit" class="adm-button primary" disabled="@busy">Save Draft season</button>
+            <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => editing = false">Cancel</button>
+        </form>
+    }
+    else if (detail is { } current)
+    {
+        <section class="adm-panel">
+            <h2>@current.Season.Name</h2>
+            <p>@current.Season.Code · @current.Season.State</p>
+            @if (current.Season.State == LeagueSeasonState.Draft)
+            {
+                <button class="adm-button secondary" type="button" disabled="@busy" @onclick="BeginEdit">Edit Draft</button>
+                <button class="adm-button primary" type="button" disabled="@busy" @onclick="ActivateAsync">Activate season</button>
+                @if (current.Tiers.Any(x => x.Mode is LeagueAdmissionMode.QualificationBased or LeagueAdmissionMode.Hybrid))
+                { <p>Qualification-Based and Hybrid tiers require qualification invitations before activation.</p> }
+            }
+            else
+            {
+                <p>Tournament links, capacities, admission modes, and place allocations are frozen.</p>
+            }
+        </section>
+        @foreach (var tier in current.Tiers)
+        {
+            <section class="adm-panel" @key="tier.TierId">
+                <h3>Tier @tier.Ordinal · @tier.Tournament</h3>
+                <p>@tier.Mode · Capacity @tier.Capacity · Direct places @tier.DirectPlaces · Qualification places @tier.QualificationPlaces</p>
+                <p>Scheduled roster cutoff @tier.ScheduledLock.UtcDateTime.ToString("u") · @tier.EligibleCount eligible</p>
+                <p>@(tier.HasFixtures ? "Fixtures generated" : tier.LockedAt is null ? "Roster unlocked"
+                    : tier.ReconciledRevision == tier.Revision ? "Roster reconciled and locked" : "Roster changed. Reconcile and lock again.")</p>
+                <p><a href="@($"/admin/tournaments/{tier.TournamentId}/participants")">Participants</a>
+                    · <a href="@($"/admin/tournaments/{tier.TournamentId}/fixtures")">Fixtures</a></p>
+                @if (integrity.TryGetValue(tier.TierId, out var report))
+                {
+                    @if (report.Issues.Count > 0)
+                    {
+                        <section aria-label="Fixture eligibility">
+                            <h4>Fixture eligibility blocked</h4>
+                            <p>Tournament state · @report.TournamentStatus</p>
+                            <ul>
+                                @foreach (var issue in report.Issues)
+                                {
+                                    <li>@issue.Player · @issue.Reason · @issue.FixtureIds.Count affected fixtures</li>
+                                }
+                            </ul>
+                            <details open>
+                                <summary>Affected fixtures</summary>
+                                <ul>
+                                    @foreach (var fixture in report.AffectedFixtures)
+                                    {
+                                        <li>Matchweek @fixture.Week · @fixture.Home vs @fixture.Away · @fixture.Status</li>
+                                    }
+                                </ul>
+                            </details>
+                            @if (report.RecoveryBlock is { } blocked)
+                            {
+                                <p role="status">@blocked</p>
+                                <p>Record the eligibility issue and affected fixtures for disciplinary review. Keep existing results and standings until an authorized decision is approved.</p>
+                            }
+                            else
+                            {
+                                <form @onsubmit="() => RecoverAsync(tier, report)" @onsubmit:preventDefault>
+                                    <label>Recovery reason
+                                        <input required maxlength="500" @oninput="args => recoveryReasons[tier.TierId] = args.Value?.ToString() ?? string.Empty" />
+                                    </label>
+                                    <label>
+                                        <input type="checkbox" required @onchange="args => recoveryConfirmed[tier.TierId] = args.Value is true" />
+                                        Cancel all current fixtures and remove the affected players from the competitive roster. Keep fixture and payment history.
+                                    </label>
+                                    <button type="submit" class="adm-button secondary" disabled="@busy">Confirm roster recovery</button>
+                                </form>
+                            }
+                        </section>
+                    }
+                    @if (report.CancelledFixtures.Count > 0)
+                    {
+                        <details>
+                            <summary>Superseded fixtures (@report.CancelledFixtures.Count)</summary>
+                            <ul>
+                                @foreach (var fixture in report.CancelledFixtures)
+                                {
+                                    <li>Matchweek @fixture.Week · @fixture.Home vs @fixture.Away · Cancelled</li>
+                                }
+                            </ul>
+                        </details>
+                    }
+                }
+                @if (tier.Blockers.Count > 0)
+                {
+                    <ul>@foreach (var blocker in tier.Blockers) { <li>@blocker</li> }</ul>
+                }
+                <details>
+                    <summary>Memberships (@tier.Members.Count)</summary>
+                    <ul>@foreach (var member in tier.Members)
+                        { <li>@member.GamerTag · @member.State · @member.Registration</li> }
+                    </ul>
+                </details>
+                <details>
+                    <summary>Reservations (@tier.Holds.Count)</summary>
+                    <ul>@foreach (var hold in tier.Holds)
+                        {
+                            <li>@(tier.Members.FirstOrDefault(x => x.PlayerId == hold.PlayerId)?.GamerTag ?? hold.PlayerId.ToString())
+                                · Expires @hold.ExpiresAtUtc.UtcDateTime.ToString("u")
+                                · @(hold.ReleasedAtUtc is { } released ? $"Released {released.UtcDateTime:u}" : "Unreleased")</li>
+                        }
+                    </ul>
+                </details>
+                @if (current.Season.State == LeagueSeasonState.Active && !tier.HasFixtures)
+                {
+                    @if (tier.EligibleCount < tier.Capacity && !tier.Approved)
+                    {
+                        <form @onsubmit="() => ChangeRosterAsync(tier, true)" @onsubmit:preventDefault>
+                            <label>Underfilled approval reason
+                                <input required maxlength="500" @oninput="args => reasons[tier.TierId] = args.Value?.ToString() ?? string.Empty" />
+                            </label>
+                            <button type="submit" class="adm-button secondary" disabled="@busy">Approve underfilled roster</button>
+                        </form>
+                    }
+                    else if (tier.Approved) { <p>Underfilled roster approved for this revision.</p> }
+                    <button type="button" class="adm-button primary" disabled="@busy" @onclick="() => ChangeRosterAsync(tier, false)">Reconcile and lock roster</button>
+                }
+            </section>
+        }
+    }
+}
+
+@code {
+    [Parameter] public Guid? SeasonId { get; set; }
+    private IReadOnlyList<LeagueSeasonListItem> seasons = [];
+    private IReadOnlyList<AdminLookupOption> games = [];
+    private IReadOnlyList<TournamentDto> tournaments = [];
+    private readonly Dictionary<Guid, string> reasons = [];
+    private readonly Dictionary<Guid, LeagueIntegrityReport> integrity = [];
+    private readonly Dictionary<Guid, string> recoveryReasons = [];
+    private readonly Dictionary<Guid, bool> recoveryConfirmed = [];
+    private LeagueSeasonDetails? detail;
+    private AdminLeagueTierSetupEditor.TierDraft tierOne = new();
+    private AdminLeagueTierSetupEditor.TierDraft tierTwo = new();
+    private Guid gameId;
+    private Guid? gameFilter;
+    private LeagueSeasonState? stateFilter;
+    private Guid? loadedId;
+    private bool loading = true, editing, busy;
+    private string code = "", name = "";
+    private string? error, notice;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender && loadedId == SeasonId) return;
+        editing = false;
+        loadedId = SeasonId;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<ILeagueSeasonManagementService>();
+            if (SeasonId is { } id)
+            {
+                var result = await service.GetAsync(id);
+                detail = result.Value;
+                integrity.Clear();
+                if (detail is not null)
+                {
+                    var integrityService = scope.ServiceProvider.GetRequiredService<ILeagueCompetitionIntegrityService>();
+                    foreach (var tier in detail.Tiers)
+                    {
+                        var report = await integrityService.GetAsync(id, tier.TierId);
+                        if (report.Value is not null) integrity[tier.TierId] = report.Value;
+                        if (!report.Succeeded) error = report.Error;
+                    }
+                }
+                if (!result.Succeeded) error = result.Error;
+            }
+            else
+            {
+                var result = await service.ListAsync();
+                seasons = result.Value ?? [];
+                if (!result.Succeeded) error = result.Error;
+            }
+            games = (await scope.ServiceProvider.GetRequiredService<IGameService>().GetAdminOptionsAsync()).Value ?? [];
+            tournaments = (await scope.ServiceProvider.GetRequiredService<ITournamentService>().GetAllAsync()).Value ?? [];
+        }
+        catch (Exception) { error = "League season information could not be loaded."; }
+        finally { loading = false; }
+    }
+
+    private void BeginCreate()
+    {
+        tierOne = new();
+        tierTwo = new();
+        gameId = Guid.Empty;
+        code = name = "";
+        editing = true;
+        error = notice = null;
+    }
+
+    private void BeginEdit()
+    {
+        if (detail is null) return;
+        gameId = detail.Season.GameId;
+        code = detail.Season.Code;
+        name = detail.Season.Name;
+        tierOne = AdminLeagueTierSetupEditor.TierDraft.From(detail.Tiers.Single(x => x.Ordinal == 1));
+        tierTwo = AdminLeagueTierSetupEditor.TierDraft.From(detail.Tiers.Single(x => x.Ordinal == 2));
+        editing = true;
+        error = notice = null;
+    }
+
+    private Task SaveAsync() => RunAsync(async service =>
+    {
+        var result = await service.SaveDraftAsync(SeasonId, new(gameId, code, name, tierOne.ToSetup(gameId), tierTwo.ToSetup(gameId)));
+        if (result.Succeeded)
+        {
+            editing = false;
+            if (SeasonId is null) Navigation.NavigateTo($"/admin/league-seasons/{result.Value}");
+        }
+        return result.Error;
+    }, "Draft season saved.");
+
+    private Task ActivateAsync() => RunAsync(async service => (await service.ActivateAsync(SeasonId!.Value)).Error, "Season activated.");
+
+    private Task ChangeRosterAsync(LeagueTierRoster tier, bool approve) => RunAsync(async service =>
+        (approve
+            ? await service.ApproveUnderfilledAsync(SeasonId!.Value, tier.TierId, tier.Revision, reasons.GetValueOrDefault(tier.TierId) ?? "")
+            : await service.LockAsync(SeasonId!.Value, tier.TierId, tier.Revision)).Error,
+        approve ? "Underfilled roster approved." : "Tier roster reconciled and locked.");
+
+    private Task RecoverAsync(LeagueTierRoster tier, LeagueIntegrityReport report) => RunAsync(async _ =>
+    {
+        await using var scope = ScopeFactory.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<ILeagueCompetitionIntegrityService>();
+        var result = await service.RecoverAsync(new(SeasonId!.Value, tier.TierId, tier.Revision,
+            recoveryConfirmed.GetValueOrDefault(tier.TierId), recoveryReasons.GetValueOrDefault(tier.TierId) ?? "",
+            report.Issues.Select(x => x.PlayerId).ToArray(), report.AffectedFixtures.Select(x => x.Id).ToArray()));
+        if (result.Succeeded)
+        {
+            recoveryReasons.Remove(tier.TierId);
+            recoveryConfirmed.Remove(tier.TierId);
+        }
+        return result.Error;
+    }, "Cancelled fixtures were retained. Review and lock the revised roster before regenerating.");
+
+    private async Task RunAsync(Func<ILeagueSeasonManagementService, Task<string?>> action, string success)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            error = await action(scope.ServiceProvider.GetRequiredService<ILeagueSeasonManagementService>());
+            if (error is null)
+            {
+                notice = success;
+                await LoadAsync();
+            }
+        }
+        catch (Exception) { error = "The league change could not be saved."; }
+        finally { busy = false; }
+    }
+}

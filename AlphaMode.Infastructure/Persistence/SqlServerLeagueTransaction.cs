@@ -11,8 +11,16 @@ public sealed class SqlServerLeagueTransaction(ApplicationDbContext context) : I
 {
     private const int LockUnavailable = 51001;
 
-    public async Task<Result<T>> ExecuteAsync<T>(Guid seasonId, IReadOnlyCollection<Guid> tournamentIds,
-        Func<CancellationToken, Task<Result<T>>> operation, CancellationToken cancellationToken = default)
+    public Task<Result<T>> ExecuteAsync<T>(Guid seasonId, IReadOnlyCollection<Guid> tournamentIds,
+        Func<CancellationToken, Task<Result<T>>> operation, CancellationToken cancellationToken = default) =>
+        ExecuteWithIsolationAsync(seasonId, tournamentIds, operation, IsolationLevel.ReadCommitted, cancellationToken);
+
+    public Task<Result<T>> ExecuteSerializableAsync<T>(Guid seasonId, IReadOnlyCollection<Guid> tournamentIds,
+        Func<CancellationToken, Task<Result<T>>> operation, CancellationToken cancellationToken = default) =>
+        ExecuteWithIsolationAsync(seasonId, tournamentIds, operation, IsolationLevel.Serializable, cancellationToken);
+
+    private async Task<Result<T>> ExecuteWithIsolationAsync<T>(Guid seasonId, IReadOnlyCollection<Guid> tournamentIds,
+        Func<CancellationToken, Task<Result<T>>> operation, IsolationLevel isolation, CancellationToken cancellationToken)
     {
         if (seasonId == Guid.Empty || tournamentIds.Any(id => id == Guid.Empty))
             return Result<T>.Failure("A league season and valid tournament identifiers are required.");
@@ -23,7 +31,7 @@ public sealed class SqlServerLeagueTransaction(ApplicationDbContext context) : I
 
         var orderedTournamentIds = tournamentIds.Distinct().Order().ToArray();
         using var lockScope = MembershipLockScope.EnterLeague();
-        await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        await using var transaction = await context.Database.BeginTransactionAsync(isolation, cancellationToken);
         try
         {
             await AcquireAsync(LeagueLockResource.Season(seasonId), cancellationToken);

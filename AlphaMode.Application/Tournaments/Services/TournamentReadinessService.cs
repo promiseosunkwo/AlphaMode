@@ -112,7 +112,7 @@ public sealed class TournamentReadinessService : ITournamentReadinessService
         // Fixtures
         var fixtures = await _context.Matches
             .AsNoTracking()
-            .Where(m => m.TournamentId == tournamentId)
+            .Where(m => m.TournamentId == tournamentId && m.Status != MatchStatus.Cancelled)
             .Select(m => new
             {
                 m.PlayerOneId,

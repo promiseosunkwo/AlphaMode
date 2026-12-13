@@ -1,0 +1,96 @@
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Tournaments.DTOs
+@using AlphaMode.Domain.Enums
+
+<fieldset class="adm-panel">
+    <legend>Tier @Ordinal</legend>
+    <div class="adm-form-grid">
+        <label>Tournament setup
+            <select @bind="Model.SetupOption">
+                <option value="new">Create New Tournament</option>
+                <option value="existing">Link Existing Tournament</option>
+            </select>
+        </label>
+        <label>Tier capacity <input type="number" min="2" required @bind="Model.Capacity" /></label>
+        <label>Admission mode
+            <select @bind="Model.Mode">
+                @foreach (var mode in Enum.GetValues<LeagueAdmissionMode>()) { <option value="@mode">@mode</option> }
+            </select>
+        </label>
+        @if (Model.Mode == LeagueAdmissionMode.Hybrid)
+        {
+            <label>Direct places <input type="number" min="1" required @bind="Model.DirectPlaces" /></label>
+            <label>Qualification places <input type="number" min="1" required @bind="Model.QualificationPlaces" /></label>
+        }
+        <label>Roster cutoff (UTC) <input type="datetime-local" required @bind="Model.LockAt" /></label>
+        @if (Model.CreateNew)
+        {
+            <label>Tournament name <input required maxlength="150" @bind="Model.Name" /></label>
+            <label>Registration opens (UTC) <input type="datetime-local" required @bind="Model.Opens" /></label>
+            <label>Registration closes (UTC) <input type="datetime-local" required @bind="Model.Closes" /></label>
+            <label>Tournament starts (UTC) <input type="datetime-local" required @bind="Model.Starts" /></label>
+            <label>Tournament ends (UTC) <input type="datetime-local" required @bind="Model.Ends" /></label>
+            <label>Entry fee <input type="number" min="0" step="0.01" required @bind="Model.Fee" /></label>
+            <label>Legs <select @bind="Model.Legs"><option value="1">Single round robin</option><option value="2">Home and away</option></select></label>
+        }
+        else
+        {
+            <label>Existing tournament
+                <select @bind="Model.TournamentId">
+                    <option value="@Guid.Empty">Choose a tournament</option>
+                    @foreach (var tournament in Tournaments.Where(x => x.GameId == GameId &&
+                        x.Format == TournamentFormat.League && x.EntryMode == TournamentEntryMode.DirectEntry &&
+                        x.Status is TournamentStatus.Draft or TournamentStatus.Upcoming))
+                    {
+                        <option value="@tournament.Id">@tournament.Name</option>
+                    }
+                </select>
+            </label>
+        }
+    </div>
+</fieldset>
+
+@code {
+    [Parameter] public int Ordinal { get; set; }
+    [Parameter, EditorRequired] public TierDraft Model { get; set; } = default!;
+    [Parameter] public Guid GameId { get; set; }
+    [Parameter] public IReadOnlyList<TournamentDto> Tournaments { get; set; } = [];
+
+    public sealed class TierDraft
+    {
+        public string SetupOption { get; set; } = "new";
+        public bool CreateNew => SetupOption == "new";
+        public Guid TournamentId { get; set; }
+        public string Name { get; set; } = "";
+        public int Capacity { get; set; } = 8;
+        public LeagueAdmissionMode Mode { get; set; }
+        public int DirectPlaces { get; set; } = 4;
+        public int QualificationPlaces { get; set; } = 4;
+        public int Legs { get; set; } = 1;
+        public decimal Fee { get; set; }
+        public DateTime LockAt { get; set; } = DateTime.UtcNow.Date.AddDays(7).AddHours(17);
+        public DateTime Opens { get; set; } = DateTime.UtcNow.Date.AddDays(1);
+        public DateTime Closes { get; set; } = DateTime.UtcNow.Date.AddDays(7);
+        public DateTime Starts { get; set; } = DateTime.UtcNow.Date.AddDays(7).AddHours(18);
+        public DateTime Ends { get; set; } = DateTime.UtcNow.Date.AddDays(14);
+
+        public static TierDraft From(LeagueTierRoster tier) => new()
+        {
+            SetupOption = "existing", TournamentId = tier.TournamentId, Capacity = tier.Capacity, Mode = tier.Mode,
+            DirectPlaces = tier.DirectPlaces, QualificationPlaces = tier.QualificationPlaces, LockAt = tier.ScheduledLock.UtcDateTime
+        };
+
+        public LeagueTierSetup ToSetup(Guid gameId) => new(CreateNew ? Guid.Empty : TournamentId,
+            CreateNew ? new CreateTournamentRequest
+            {
+                GameId = gameId, Name = Name, Format = TournamentFormat.League, EntryMode = TournamentEntryMode.DirectEntry,
+                MaxPlayers = Capacity, EntryFee = Fee, Legs = Legs, RegistrationOpenDate = Utc(Opens),
+                RegistrationDeadline = Utc(Closes), StartDate = Utc(Starts), EndDate = Utc(Ends)
+            } : null, Capacity, Mode,
+            Mode == LeagueAdmissionMode.AdminManaged ? Capacity : Mode == LeagueAdmissionMode.Hybrid ? DirectPlaces : 0,
+            Mode == LeagueAdmissionMode.QualificationBased ? Capacity : Mode == LeagueAdmissionMode.Hybrid ? QualificationPlaces : 0,
+            new DateTimeOffset(Utc(LockAt)));
+
+        private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    }
+}

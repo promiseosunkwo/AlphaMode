@@ -95,7 +95,7 @@ public sealed class DashboardQueryService : IDashboardQueryService
                 x.Status != TournamentRegistrationStatus.Withdrawn && x.Status != TournamentRegistrationStatus.Cancelled &&
                 x.Status != TournamentRegistrationStatus.Disqualified)
             .Select(x => x.PlayerId);
-        var query = _context.Matches.AsNoTracking().WithPublishedChampionship(_context).Where(x => x.TournamentId == tournamentId && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null) &&
+        var query = _context.Matches.AsNoTracking().WithPublishedChampionship(_context).Where(x => x.TournamentId == tournamentId && x.Status != MatchStatus.Cancelled && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null) &&
             ((x.PlayerOneId.HasValue && authorizedPlayers.Contains(x.PlayerOneId.Value)) ||
              (x.PlayerTwoId.HasValue && authorizedPlayers.Contains(x.PlayerTwoId.Value))) &&
             (x.ChampionshipStageId == null || x.Status == MatchStatus.Completed ||

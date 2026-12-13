@@ -30,6 +30,8 @@ internal static class LeagueRosterQueries
     internal static async Task<string?> GetRosterBlockAsync(IApplicationDbContext db, LeagueTier tier, DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        if (!await LeagueRosterPolicy.IsActiveAsync(db, tier.LeagueSeasonId, cancellationToken))
+            return "The league season must be Active.";
         if (tier.RosterLockedAtUtc.HasValue || tier.ScheduledRosterLockAtUtc <= now)
             return "The league roster is locked.";
         if (await db.Matches.AnyAsync(x => x.TournamentId == tier.TournamentId, cancellationToken) ||

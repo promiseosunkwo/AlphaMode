@@ -348,8 +348,10 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
     public async Task<Result> CheckInAsync(Guid registrationId, CancellationToken cancellationToken = default) =>
         await _actor.IsAdministratorAsync() ? await CheckInCoreAsync(registrationId, cancellationToken) : Result.Failure("Access denied.");
 
-    private async Task<Result> CheckInCoreAsync(Guid registrationId, CancellationToken cancellationToken = default)
+    private async Task<Result> CheckInCoreAsync(Guid registrationId, CancellationToken cancellationToken = default, string? owner = null)
     {
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, registrationId, QualifyingRegistrationAction.CheckIn, owner, owner ?? await _actor!.GetAdministratorIdAsync(), null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.CheckIn, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -462,8 +464,10 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
     public async Task<Result> WithdrawAsync(Guid registrationId, CancellationToken cancellationToken = default) =>
         await _actor.IsAdministratorAsync() ? await WithdrawCoreAsync(registrationId, cancellationToken) : Result.Failure("Access denied.");
 
-    private async Task<Result> WithdrawCoreAsync(Guid registrationId, CancellationToken cancellationToken = default)
+    private async Task<Result> WithdrawCoreAsync(Guid registrationId, CancellationToken cancellationToken = default, string? owner = null)
     {
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, registrationId, QualifyingRegistrationAction.Withdraw, owner, owner ?? await _actor!.GetAdministratorIdAsync(), null, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.Withdraw, null, null, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -542,7 +546,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 "The tournament registration could not be found.");
         }
 
-        return await WithdrawCoreAsync(registrationId, cancellationToken);
+        return await WithdrawCoreAsync(registrationId, cancellationToken, userId);
     }
 
 
@@ -551,6 +555,8 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
     {
         if (!await _actor.IsAdministratorAsync()) return Result.Failure("Access denied.");
 
+        var leagueResult = await LeagueRegistrationMutation.TryChangeAsync(_context, _leagueTransaction, registrationId, QualifyingRegistrationAction.Disqualify, null, await _actor!.GetAdministratorIdAsync(), reason, _clock, cancellationToken);
+        if (leagueResult is not null) return leagueResult;
         var stagedResult = await _rosters.TryChangeAsync(registrationId, QualifyingRegistrationAction.Disqualify, null, reason, cancellationToken);
         if (stagedResult is not null) return stagedResult;
 
@@ -777,7 +783,7 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
                 "The tournament registration could not be found.");
         }
 
-        return await CheckInCoreAsync(registrationId, cancellationToken);
+        return await CheckInCoreAsync(registrationId, cancellationToken, userId);
     }
 
 

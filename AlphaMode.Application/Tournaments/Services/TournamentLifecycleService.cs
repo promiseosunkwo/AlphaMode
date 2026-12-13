@@ -1,3 +1,5 @@
+using AlphaMode.Application.Leagues.Interfaces;
+using AlphaMode.Application.Leagues;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.Tournaments.Interfaces;
@@ -18,15 +20,17 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
     private readonly QualificationOptions _qualification;
     private readonly ITournamentRegistrationLock _registrationLock;
+    private readonly ILeagueTransaction? _leagueTransaction;
 
     public TournamentLifecycleService(IApplicationDbContext context, ITournamentReadinessService readinessService,
-        QualificationOptions qualification, ITournamentRegistrationLock registrationLock, IQualificationAdministrator? actor = null)
+        QualificationOptions qualification, ITournamentRegistrationLock registrationLock, IQualificationAdministrator? actor = null, ILeagueTransaction? leagueTransaction = null)
     {
         _context = context;
         _actor = actor;
         _readinessService = readinessService;
         _qualification = qualification;
         _registrationLock = registrationLock;
+        _leagueTransaction = leagueTransaction;
     }
 
     public async Task<Result> PublishAsync(Guid tournamentId, CancellationToken cancellationToken = default)
@@ -96,7 +100,30 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
 
         if (await IsQualifyingAsync(tournamentId, cancellationToken))
             return Result.Failure("Qualifying tournaments cannot use the direct-entry start workflow.");
-        var syncResult = await SynchroniseStatusAsync(tournamentId, cancellationToken);
+        var tier = await _context.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.TournamentId == tournamentId, cancellationToken);
+        if (tier is null)
+            return await _registrationLock.ExecuteAsync(tournamentId, async ct =>
+                await _context.LeagueTiers.AnyAsync(x => x.TournamentId == tournamentId, ct)
+                    ? Result.Failure("League linkage changed. Reload and try again.")
+                    : await StartInternalAsync(tournamentId, ct), cancellationToken);
+
+        if (_leagueTransaction is null) return Result.Failure("Linked tournament start is unavailable.");
+        var started = await _leagueTransaction.ExecuteSerializableAsync(tier.LeagueSeasonId, [tournamentId], async ct =>
+        {
+            var current = await _context.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tier.Id &&
+                x.LeagueSeasonId == tier.LeagueSeasonId && x.TournamentId == tournamentId, ct);
+            if (current is null || !await LeagueRosterPolicy.IsActiveAsync(_context, tier.LeagueSeasonId, ct) ||
+                current.RosterLockedAtUtc is null || current.ReconciledRosterRevision != current.RosterRevision)
+                return Result<bool>.Failure("Activate the league season and reconcile and lock this tier before starting.");
+            var result = await StartInternalAsync(tournamentId, ct);
+            return result.Succeeded ? Result<bool>.Success(true, result.Message) : Result<bool>.Failure(result.Error!);
+        }, cancellationToken);
+        return started.Succeeded ? Result.Success(started.Message) : Result.Failure(started.Error!);
+    }
+
+    private async Task<Result> StartInternalAsync(Guid tournamentId, CancellationToken cancellationToken)
+    {
+        var syncResult = await SynchroniseInternalAsync(tournamentId, cancellationToken);
 
         if (!syncResult.Succeeded)
         {
@@ -154,7 +181,7 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
         // Load existing fixtures.
         var matches = await _context.Matches
             .AsNoTracking()
-            .Where(m => m.TournamentId == tournamentId)
+            .Where(m => m.TournamentId == tournamentId && m.Status != MatchStatus.Cancelled)
             .ToListAsync(cancellationToken);
 
         if (matches.Count == 0)
@@ -225,14 +252,14 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
         if (tournament.Status != TournamentStatus.Live)
             return Result.Failure("Only a live tournament can be completed.");
 
-        var hasMatches = await _context.Matches.AnyAsync(x => x.TournamentId == tournamentId, cancellationToken);
+        var hasMatches = await _context.Matches.AnyAsync(x => x.TournamentId == tournamentId && x.Status != MatchStatus.Cancelled, cancellationToken);
 
         if (!hasMatches)
             return Result.Failure("The tournament does not have any matches.");
 
         var unfinishedMatches = await _context.Matches.AnyAsync(x =>
                         x.TournamentId == tournamentId &&
-                        x.Status != MatchStatus.Completed, cancellationToken);
+                        x.Status != MatchStatus.Completed && x.Status != MatchStatus.Cancelled, cancellationToken);
 
         if (unfinishedMatches)
             return Result.Failure("The tournament cannot be completed while matches are still unfinished.");
@@ -251,10 +278,10 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
 
-        var qualifying = await IsQualifyingAsync(tournamentId, cancellationToken);
-        return qualifying
-            ? await _registrationLock.ExecuteAsync(tournamentId, token => CancelInternalAsync(tournamentId, token), cancellationToken)
-            : await CancelInternalAsync(tournamentId, cancellationToken);
+        return await _registrationLock.ExecuteAsync(tournamentId, async ct =>
+            await _context.LeagueTiers.AnyAsync(x => x.TournamentId == tournamentId, ct)
+                ? Result.Failure("Linked league cancellation requires a separate roster and payment resolution workflow.")
+                : await CancelInternalAsync(tournamentId, ct), cancellationToken);
     }
 
     private async Task<Result> CancelInternalAsync(Guid tournamentId, CancellationToken cancellationToken)

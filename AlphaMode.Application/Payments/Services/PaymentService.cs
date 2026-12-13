@@ -389,6 +389,9 @@ public class PaymentService : IPaymentService
                     "Tournament entry payments must be linked to a tournament registration.");
             }
 
+            if (await _context.LeagueTiers.AnyAsync(x => x.TournamentId == request.TournamentId.Value, cancellationToken))
+                return Result<Guid>.Failure("Use manual transfer verification for linked league entry payments.");
+
             var registration =
                 await _context.TournamentRegistrations
                     .AsNoTracking()
@@ -529,6 +532,10 @@ public class PaymentService : IPaymentService
 
         if (payment.Type == PaymentType.TournamentEntry)
         {
+            if (await _context.LeagueTiers.AnyAsync(x => x.TournamentId == payment.TournamentId ||
+                payment.TournamentRegistration != null && x.TournamentId == payment.TournamentRegistration.TournamentId, cancellationToken))
+                return Result.Failure("Use manual transfer verification for linked league entry payments.");
+
             if (!payment.Player.IsActive)
             {
                 return Result.Failure(

@@ -1,3 +1,4 @@
+using AlphaMode.Application.Leagues;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
 using AlphaMode.Application.FootballRankings.Interfaces;
@@ -74,7 +75,7 @@ public class TournamentMatchService : ITournamentMatchService
         // Sequential query because we're using one scoped DbContext.
         var matches = await _context.Matches
                 .AsNoTracking()
-                .Where(x => x.TournamentId == tournamentId && x.ChampionshipStageId == null && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null))
+                .Where(x => x.TournamentId == tournamentId && x.Status != MatchStatus.Cancelled && x.ChampionshipStageId == null && (x.QualificationRoundId == null || x.QualificationRound!.PublishedAtUtc != null))
                 .OrderBy(x => x.RoundNumber)
                 .ThenBy(x => x.MatchWeek)
                 .ThenBy(x => x.CreatedDate)
@@ -259,6 +260,24 @@ public class TournamentMatchService : ITournamentMatchService
         if (_qualification is not null && await _qualification.ScheduleAsync(request, cancellationToken) is { } qualificationResult)
             return qualificationResult;
 
+        return await ExecuteLinkedFixtureActionAsync(request.MatchId,
+            (service, ct) => service.ScheduleCoreAsync(request, ct), cancellationToken);
+    }
+
+    private async Task<Result> ExecuteLinkedFixtureActionAsync(Guid matchId,
+        Func<TournamentMatchService, CancellationToken, Task<Result>> action, CancellationToken token)
+    {
+        var linked = await (from match in _context.Matches.AsNoTracking()
+            join tier in _context.LeagueTiers.AsNoTracking() on match.TournamentId equals (Guid?)tier.TournamentId
+            where match.Id == matchId select tier.Id).AnyAsync(token);
+        if (!linked) return await action(this, token);
+        if (_resultTransaction is null) return Result.Failure("Linked fixture coordination is unavailable.");
+        return await _resultTransaction.ExecuteMatchAsync(matchId, false,
+            (scope, ct) => action(scope.GetRequiredService<TournamentMatchService>(), ct), token);
+    }
+
+    private async Task<Result> ScheduleCoreAsync(ScheduleMatchRequest request, CancellationToken cancellationToken)
+    {
         if (request.MatchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -279,6 +298,9 @@ public class TournamentMatchService : ITournamentMatchService
         {
             return Result.Failure("Match was not found.");
         }
+
+        if (await LeagueCompetitionIntegrityService.MatchBlockAsync(_context, match, cancellationToken) is { } leagueBlock)
+            return Result.Failure(leagueBlock);
 
         if (match.Status == MatchStatus.Completed)
         {
@@ -317,6 +339,11 @@ public class TournamentMatchService : ITournamentMatchService
         if (_qualification is not null && await _qualification.StartAsync(matchId, cancellationToken) is { } qualificationResult)
             return qualificationResult;
 
+        return await ExecuteLinkedFixtureActionAsync(matchId, (service, ct) => service.StartCoreAsync(matchId, ct), cancellationToken);
+    }
+
+    private async Task<Result> StartCoreAsync(Guid matchId, CancellationToken cancellationToken)
+    {
         if (matchId == Guid.Empty)
         {
             return Result.Failure("Match is required.");
@@ -328,6 +355,9 @@ public class TournamentMatchService : ITournamentMatchService
         {
             return Result.Failure("Match was not found.");
         }
+
+        if (await LeagueCompetitionIntegrityService.MatchBlockAsync(_context, match, cancellationToken) is { } leagueBlock)
+            return Result.Failure(leagueBlock);
 
         if (match.Status == MatchStatus.Completed)
         {
@@ -404,6 +434,9 @@ public class TournamentMatchService : ITournamentMatchService
             {
                 return Result.Failure("Match could not be found.");
             }
+
+            if (await LeagueCompetitionIntegrityService.MatchBlockAsync(_context, match, ct) is { } leagueBlock)
+                return Result.Failure(leagueBlock);
 
 
             //if (match.Tournament.Status == TournamentStatus.Completed)
@@ -675,6 +708,9 @@ public class TournamentMatchService : ITournamentMatchService
             {
                 return Result.Failure("Match could not be found.");
             }
+
+            if (await LeagueCompetitionIntegrityService.MatchBlockAsync(_context, match, ct) is { } leagueBlock)
+                return Result.Failure(leagueBlock);
 
             if (match.ResultType != MatchResultType.Played)
             {
@@ -973,6 +1009,9 @@ public class TournamentMatchService : ITournamentMatchService
             {
                 return Result.Failure("Match could not be found.");
             }
+
+            if (await LeagueCompetitionIntegrityService.MatchBlockAsync(_context, match, ct) is { } leagueBlock)
+                return Result.Failure(leagueBlock);
 
             // Validate before modifying any data.
             var validation = MatchForfeitValidator.Validate(match, request);

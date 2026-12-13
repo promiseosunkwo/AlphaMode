@@ -74,7 +74,7 @@ public sealed partial class AdminRoutesHttpTests
     }
 
     internal static async Task VerifyPagingBrowserAsync(ApplicationDbContext db, string connection, string browser,
-        Guid? directAdmissionTournament = null, Func<string, Task>? prepareCheckoutPlayer = null, bool verifyManualPayment = false, bool verifyReconciliation = false)
+        Guid? directAdmissionTournament = null, Func<string, Task>? prepareCheckoutPlayer = null, bool verifyManualPayment = false, bool verifyReconciliation = false, Guid? leagueSeason = null, Guid? leagueRecoverySeason = null)
     {
         db.Roles.AddRange(new IdentityRole("Admin") { NormalizedName = "ADMIN" },
             new IdentityRole("Player") { NormalizedName = "PLAYER" });
@@ -100,7 +100,7 @@ public sealed partial class AdminRoutesHttpTests
             using var playerClient = Client(address);
             await WaitForStartupAsync(process, anonymous);
             await SignInAsync(playerClient, player);
-            foreach (var path in new[] { "tournaments", "games", "prize-pools", "notifications", "reports" })
+            foreach (var path in new[] { "tournaments", "games", "prize-pools", "notifications", "reports", "league-seasons" })
             {
                 await AssertDeniedAsync(anonymous, "/admin/" + path, "/login");
                 await AssertDeniedAsync(playerClient, "/admin/" + path, "/Account/AccessDenied");
@@ -117,9 +117,9 @@ public sealed partial class AdminRoutesHttpTests
                 await AssertDeniedAsync(playerClient, "/admin/payments/reconciliation", "/Account/AccessDenied");
             }
             await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin, [],
-                verifyPaging: !directAdmissionTournament.HasValue && prepareCheckoutPlayer is null && !verifyManualPayment && !verifyReconciliation,
+                verifyPaging: !directAdmissionTournament.HasValue && prepareCheckoutPlayer is null && !verifyManualPayment && !verifyReconciliation && leagueSeason is null && leagueRecoverySeason is null,
                 directAdmissionTournament: directAdmissionTournament, verifyManualCheckout: prepareCheckoutPlayer is not null && !verifyReconciliation,
-                verifyManualPayment: verifyManualPayment, verifyReconciliation: verifyReconciliation);
+                verifyManualPayment: verifyManualPayment, verifyReconciliation: verifyReconciliation, leagueSeason: leagueSeason, leagueRecoverySeason: leagueRecoverySeason);
         }
         finally
         {

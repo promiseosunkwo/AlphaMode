@@ -8,4 +8,6 @@ public interface ILeagueTransaction
     // and must not acquire another transaction or invoke external services.
     Task<Result<T>> ExecuteAsync<T>(Guid seasonId, IReadOnlyCollection<Guid> tournamentIds,
         Func<CancellationToken, Task<Result<T>>> operation, CancellationToken cancellationToken = default);
+    Task<Result<T>> ExecuteSerializableAsync<T>(Guid seasonId, IReadOnlyCollection<Guid> tournamentIds,
+        Func<CancellationToken, Task<Result<T>>> operation, CancellationToken cancellationToken = default);
 }

@@ -6,5 +6,10 @@ public enum LeaguePermission
     Promote,
     Relegate,
     Swap,
+    ViewSeasons,
+    ConfigureSeasons,
+    ActivateSeasons,
+    LockRoster,
+    RecoverFixtures,
     ApproveUnderfilledRoster
 }

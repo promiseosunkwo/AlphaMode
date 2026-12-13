@@ -44,10 +44,20 @@ public sealed class SqlServerResultTransaction(IServiceScopeFactory scopes, ILog
                 if (matchId.HasValue && route?.TournamentId is null)
                     return Result.Failure("Tournament match not found.");
 
+                var tournamentId = route?.TournamentId ?? standaloneTournament;
+                var seasonId = tournamentId.HasValue ? await db.LeagueTiers.AsNoTracking().Where(x => x.TournamentId == tournamentId)
+                    .Select(x => (Guid?)x.LeagueSeasonId).SingleOrDefaultAsync(token) : null;
                 await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
                 db.OwnsCoordinatedResultTransaction = true;
-                if ((route?.TournamentId ?? standaloneTournament) is Guid tournamentId)
-                    await AcquireAsync(db, $"AlphaMode:TournamentRegistration:{tournamentId:N}", token);
+                if (seasonId is Guid season)
+                    await AcquireAsync(db, LeagueLockResource.Season(season), token);
+                if (tournamentId is Guid tournament)
+                {
+                    await AcquireAsync(db, LeagueLockResource.TournamentRegistration(tournament), token);
+                    var currentSeason = await db.LeagueTiers.AsNoTracking().Where(x => x.TournamentId == tournament)
+                        .Select(x => (Guid?)x.LeagueSeasonId).SingleOrDefaultAsync(token);
+                    if (currentSeason != seasonId) return Result.Failure("League linkage changed. Refresh and retry.");
+                }
 
                 var gameId = standaloneGame ?? route?.GameId;
                 if (rating && gameId is Guid game)

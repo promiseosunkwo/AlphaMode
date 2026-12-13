@@ -133,7 +133,7 @@ public sealed partial class LeagueSchemaSqlServerTests
                 actor: TestActor.Admin, leagueTransaction: new SqlServerLeagueTransaction(db));
             var ineligible = await fixtures.GenerateAsync(target);
             Assert.False(ineligible.Succeeded);
-            Assert.Contains("checked-in", ineligible.Error);
+            Assert.Contains("linked tournament", ineligible.Error);
 
             await db.LeagueTiers.Where(x => x.Id == data.Free.Id).ExecuteUpdateAsync(
                 setters => setters.SetProperty(x => x.RosterLockedAtUtc, DateTimeOffset.UtcNow));
@@ -182,12 +182,30 @@ public sealed partial class LeagueSchemaSqlServerTests
         {
             var data = await SeedAdmissionAsync(db);
             var tournamentId = data.Free.TournamentId;
-            db.TournamentRegistrations.AddRange(data.Players.Take(2).Select(player =>
-                new AlphaMode.Domain.Entities.TournamentRegistration
+            var tournament = await db.Tournaments.SingleAsync(x => x.Id == tournamentId);
+            tournament.Status = TournamentStatus.Upcoming;
+            var tier = data.Free;
+            tier.Capacity = 2;
+            tier.DirectPlaces = 2;
+            tier.QualificationPlaces = 0;
+            tier.AdmissionMode = LeagueAdmissionMode.AdminManaged;
+            tier.RosterLockedAtUtc = DateTimeOffset.UtcNow;
+            tier.ReconciledRosterRevision = tier.RosterRevision;
+            foreach (var player in data.Players.Take(2))
+            {
+                var registration = new AlphaMode.Domain.Entities.TournamentRegistration
                 {
                     TournamentId = tournamentId, PlayerId = player.Id,
                     Status = TournamentRegistrationStatus.CheckedIn, CheckedInAt = DateTime.UtcNow
-                }));
+                };
+                db.TournamentRegistrations.Add(registration);
+                db.LeagueMemberships.Add(new LeagueMembership
+                {
+                    LeagueSeasonId = tier.LeagueSeasonId, LeagueTierId = tier.Id, PlayerId = player.Id,
+                    TournamentRegistrationId = registration.Id, State = LeagueMembershipState.Active,
+                    EffectiveFromUtc = DateTimeOffset.UtcNow
+                });
+            }
             await db.SaveChangesAsync();
             await using var fixtureDb = new ApplicationDbContext(options);
             await using var admissionDb = new ApplicationDbContext(options);
@@ -200,7 +218,7 @@ public sealed partial class LeagueSchemaSqlServerTests
             var admissionResult = await admit;
             Assert.True(fixtureResult.Succeeded, fixtureResult.Error);
             if (!admissionResult.Succeeded)
-                Assert.Contains("fixtures", admissionResult.Error);
+                Assert.Contains("locked", admissionResult.Error);
             Assert.All(await db.Matches.Where(x => x.TournamentId == tournamentId).ToListAsync(), match =>
             {
                 Assert.NotEqual(data.Players[2].Id, match.PlayerOneId);
@@ -208,7 +226,7 @@ public sealed partial class LeagueSchemaSqlServerTests
             });
             var after = await CreateAdmission(db, TestActor.Admin).AdmitAsync(tournamentId, [data.Players[3].Id], "After fixture generation");
             Assert.False(after.Succeeded);
-            Assert.Contains("fixtures", after.Error);
+            Assert.Contains("locked", after.Error);
         });
 
     private static LeagueDirectAdmissionService CreateAdmission(ApplicationDbContext db, TestActor actor) =>

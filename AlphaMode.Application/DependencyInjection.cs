@@ -43,6 +43,8 @@ public static class DependencyInjection
         services.AddScoped<ChampionshipCompetition>();
         services.AddScoped<ChampionshipQueryService>();
         services.AddScoped<ITournamentService, TournamentService>();
+        services.AddScoped<AlphaMode.Application.Leagues.ILeagueCompetitionIntegrityService, AlphaMode.Application.Leagues.LeagueCompetitionIntegrityService>();
+        services.AddScoped<AlphaMode.Application.Leagues.Interfaces.ILeagueSeasonManagementService, AlphaMode.Application.Leagues.LeagueSeasonManagementService>();
 
         services.AddScoped<TournamentPlayerRegistrationService>();
         services.AddScoped<ITournamentPlayerRegistrationService>(provider => provider.GetRequiredService<TournamentPlayerRegistrationService>());

@@ -150,7 +150,7 @@ public sealed partial class AdminRoutesHttpTests
 
     private static async Task VerifyInteractiveDashboardAsync(string browser, string appDirectory, Uri address,
         string player, string admin, Guid[] tournaments, bool verifyPaging = false, bool verifyPlayerPortal = false,
-        Guid? directAdmissionTournament = null, bool verifyManualCheckout = false, bool verifyManualPayment = false, bool verifyReconciliation = false)
+        Guid? directAdmissionTournament = null, bool verifyManualCheckout = false, bool verifyManualPayment = false, bool verifyReconciliation = false, Guid? leagueSeason = null, Guid? leagueRecoverySeason = null)
     {
         var command = new ProcessStartInfo("node") { WorkingDirectory = appDirectory, UseShellExecute = false };
         command.ArgumentList.Add("--experimental-websocket");
@@ -167,6 +167,8 @@ public sealed partial class AdminRoutesHttpTests
         if (verifyManualPayment) command.Environment["ALPHAMODE_MANUAL_VERIFICATION_BROWSER"] = "true";
         if (verifyReconciliation) command.Environment["ALPHAMODE_RECONCILIATION_BROWSER"] = "true";
         if (directAdmissionTournament.HasValue) command.Environment["ALPHAMODE_LEAGUE_ADMISSION_BROWSER_TOURNAMENT"] = directAdmissionTournament.Value.ToString();
+        if (leagueSeason.HasValue) command.Environment["ALPHAMODE_LEAGUE_SEASON_BROWSER"] = leagueSeason.Value.ToString();
+        if (leagueRecoverySeason.HasValue) command.Environment["ALPHAMODE_LEAGUE_RECOVERY_BROWSER"] = leagueRecoverySeason.Value.ToString();
         using var browserTest = Process.Start(command)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
         try

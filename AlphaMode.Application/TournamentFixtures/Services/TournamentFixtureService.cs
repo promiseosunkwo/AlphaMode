@@ -22,10 +22,11 @@ public class TournamentFixtureService : ITournamentFixtureService
     private readonly bool _qualifiersEnabled;
     private readonly ILeagueTransaction? _leagueTransaction;
     private readonly ITournamentRegistrationLock? _registrationLock;
+    private readonly TimeProvider _clock;
 
     public TournamentFixtureService(IApplicationDbContext context, ITournamentStandingsQueryService leaguestandingUpdater,
         QualificationOptions? qualification = null, IQualificationAdministrator? actor = null, ILeagueTransaction? leagueTransaction = null,
-        ITournamentRegistrationLock? registrationLock = null)
+        ITournamentRegistrationLock? registrationLock = null, TimeProvider? clock = null)
     {
         _context = context;
         _actor = actor;
@@ -33,6 +34,7 @@ public class TournamentFixtureService : ITournamentFixtureService
         _qualifiersEnabled = qualification?.Enabled == true;
         _leagueTransaction = leagueTransaction;
         _registrationLock = registrationLock;
+        _clock = clock ?? TimeProvider.System;
     }
 
 
@@ -81,7 +83,7 @@ public class TournamentFixtureService : ITournamentFixtureService
         var eligiblePlayers = await _context.TournamentRegistrations.AsNoTracking().CountAsync(
                     x => x.TournamentId == tournamentId && x.Status == TournamentRegistrationStatus.CheckedIn, cancellationToken);
 
-        var tournamentMatches = _context.Matches.AsNoTracking().Where(x => x.TournamentId == tournamentId &&
+        var tournamentMatches = _context.Matches.AsNoTracking().Where(x => x.TournamentId == tournamentId && x.Status != MatchStatus.Cancelled &&
             x.ChampionshipStageId == null && (x.QualificationRoundId == null || (_qualifiersEnabled && x.QualificationRound!.PublishedAtUtc != null)) &&
             (!publicOnly || (x.Tournament!.Status != TournamentStatus.Draft && x.Tournament.Status != TournamentStatus.Cancelled)));
         var roundKeys = await tournamentMatches.Select(x => new { x.RoundNumber, x.MatchWeek }).Distinct()
@@ -210,14 +212,23 @@ public class TournamentFixtureService : ITournamentFixtureService
         if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
             return Result<TournamentFixtureDto>.Failure("Qualifying fixture generation is not available in this milestone.");
 
-        var fixturesExist = await _context.Matches.AsNoTracking().AnyAsync(x => x.TournamentId == tournamentId, cancellationToken);
+        var fixturesExist = await _context.Matches.AsNoTracking().AnyAsync(x => x.TournamentId == tournamentId && x.Status != MatchStatus.Cancelled, cancellationToken);
 
         if (fixturesExist)
         {
             return Result<TournamentFixtureDto>.Failure("Fixtures have already been generated for this tournament.");
         }
 
+        var tier = await _context.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.TournamentId == tournamentId, cancellationToken);
         var players = await GetEligiblePlayersAsync(tournamentId, cancellationToken);
+        if (tier is not null)
+        {
+            var roster = await LeagueRosterPolicy.ReadAsync(_context, tier, _clock.GetUtcNow(), cancellationToken);
+            var blocker = await LeagueRosterPolicy.FixtureBlockAsync(_context, tier, roster, cancellationToken);
+            if (blocker is not null) return Result<TournamentFixtureDto>.Failure(blocker);
+            var entrants = roster.Eligible.ToHashSet();
+            players = players.Where(x => entrants.Contains(x.PlayerId)).ToList();
+        }
 
         if (players.Count < 2)
         {
@@ -314,16 +325,17 @@ public class TournamentFixtureService : ITournamentFixtureService
         }
         if (_leagueTransaction is null) return Result<FixtureGenerationResultDto>.Failure("League fixture generation is unavailable.");
 
-        return await _leagueTransaction.ExecuteAsync(tier.LeagueSeasonId, [tournamentId], async token =>
+        return await _leagueTransaction.ExecuteSerializableAsync(tier.LeagueSeasonId, [tournamentId], async token =>
         {
-            if (!await _context.LeagueTiers.AnyAsync(x => x.Id == tier.Id && x.LeagueSeasonId == tier.LeagueSeasonId &&
-                x.TournamentId == tournamentId, token))
+            var current = await _context.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tier.Id && x.LeagueSeasonId == tier.LeagueSeasonId &&
+                x.TournamentId == tournamentId, token);
+            if (current is null)
                 return Result<FixtureGenerationResultDto>.Failure("League configuration changed. Please try again.");
-            return await GenerateCoreAsync(tournamentId, token);
+            return await GenerateCoreAsync(tournamentId, token, current);
         }, cancellationToken);
     }
 
-    private async Task<Result<FixtureGenerationResultDto>> GenerateCoreAsync(Guid tournamentId, CancellationToken cancellationToken)
+    private async Task<Result<FixtureGenerationResultDto>> GenerateCoreAsync(Guid tournamentId, CancellationToken cancellationToken, LeagueTier? tier = null)
     {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
@@ -355,7 +367,7 @@ public class TournamentFixtureService : ITournamentFixtureService
         if (tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers)
             return Result<FixtureGenerationResultDto>.Failure("Qualifying fixture generation is not available in this milestone.");
 
-        var fixturesExist = await _context.Matches.AnyAsync( x => x.TournamentId == tournamentId, cancellationToken);
+        var fixturesExist = await _context.Matches.AnyAsync(x => x.TournamentId == tournamentId && x.Status != MatchStatus.Cancelled, cancellationToken);
 
         if (fixturesExist)
         {
@@ -363,6 +375,19 @@ public class TournamentFixtureService : ITournamentFixtureService
         }
 
         var players = await GetEligiblePlayersAsync(tournamentId, cancellationToken);
+        if (tier is not null)
+        {
+            if (tournament.Format != TournamentFormat.League || tournament.Status != TournamentStatus.Upcoming ||
+                tier.Capacity > tournament.MaxPlayers)
+                return Result<FixtureGenerationResultDto>.Failure("The linked tournament is no longer eligible for league fixtures.");
+            var roster = await LeagueRosterPolicy.ReadAsync(_context, tier, _clock.GetUtcNow(), cancellationToken);
+            var blocker = await LeagueRosterPolicy.FixtureBlockAsync(_context, tier, roster, cancellationToken);
+            if (blocker is not null) return Result<FixtureGenerationResultDto>.Failure(blocker);
+            var entrants = roster.Eligible.ToHashSet();
+            players = players.Where(x => entrants.Contains(x.PlayerId)).ToList();
+            if (players.Count != entrants.Count)
+                return Result<FixtureGenerationResultDto>.Failure("Roster eligibility changed. Review the tier roster.");
+        }
 
         if (players.Count < 2)
         {

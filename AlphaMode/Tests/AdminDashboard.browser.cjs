@@ -213,6 +213,126 @@ async function verify() {
         assert.equal(await contains('Draft tournaments'), false);
         await cdp.call('Network.clearBrowserCookies');
         await signIn(admin, process.env.ALPHAMODE_BROWSER_TEST_ADMIN_PASSWORD ?? password);
+        if (process.env.ALPHAMODE_LEAGUE_RECOVERY_BROWSER) {
+            const path = '/admin/league-seasons/' + process.env.ALPHAMODE_LEAGUE_RECOVERY_BROWSER;
+            await navigate(path);
+            await until(() => contains('Fixture eligibility blocked'), 'Suspension did not surface on the tier');
+            assert.equal(await contains('PhaseOnePlayer3'), true);
+            assert.equal(await contains('Player suspended'), true);
+            const click = (label, scope = 'document') => until(() => evaluate(`(() => {
+                const button = [...${scope}.querySelectorAll('button')].find(x => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled);
+                if (!button) return false;
+                button.click();
+                return true;
+            })()`), 'Missing recovery action: ' + label);
+            const reason = (label, value) => evaluate(`(() => {
+                const field = [...document.querySelectorAll('label')].find(x => x.textContent.trim() === ${JSON.stringify(label)})?.querySelector('input');
+                field.value = ${JSON.stringify(value)};
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Recovery panel overflows at ' + width);
+            }
+            assert.equal(await evaluate("document.querySelector('section[aria-label=\"Fixture eligibility\"] form').checkValidity()"), false);
+            await reason('Recovery reason', 'Confirmed ineligible player before play');
+            await evaluate("document.querySelector('section[aria-label=\"Fixture eligibility\"] input[type=checkbox]').click()");
+            await click('Confirm roster recovery');
+            await until(() => contains('Superseded fixtures (3)'), 'Original fixtures were not preserved');
+            assert.equal(await contains('Fixture eligibility blocked'), false);
+            await reason('Underfilled approval reason', 'Two eligible players confirmed');
+            await click('Approve underfilled roster');
+            await until(() => contains('Underfilled roster approved for this revision.'), 'New approval did not persist');
+            await click('Reconcile and lock roster');
+            await until(() => contains('Roster reconciled and locked'), 'New roster lock did not persist');
+            const fixturePath = await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent.trim() === 'Fixtures').getAttribute('href')");
+            await navigate(fixturePath);
+            await click('Generate fixtures');
+            await click('Generate fixtures', "document.querySelector('.confirm-dialog')");
+            await until(() => contains('saved tournament fixtures'), 'Replacement fixtures did not save');
+            await navigate(path);
+            await until(() => contains('Superseded fixtures (3)'), 'History disappeared after regeneration');
+            assert.equal(await contains('Fixtures generated'), true);
+            console.log('Authenticated league integrity recovery passed at 1440, 1024, 768, and 390 pixels.');
+            return;
+        }
+
+        if (process.env.ALPHAMODE_LEAGUE_SEASON_BROWSER) {
+            const path = '/admin/league-seasons';
+            const button = label => evaluate(`(() => {
+                const control = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled);
+                control?.click();
+                return Boolean(control);
+            })()`);
+            const click = label => until(() => button(label), 'Missing league action: ' + label);
+            const set = (label, value, ordinal = null, event = 'change') => evaluate(`(() => {
+                const scope = ${ordinal} === null ? document : [...document.querySelectorAll('fieldset')].find(x => x.querySelector('legend')?.textContent.trim() === 'Tier ' + ${ordinal});
+                const control = [...scope.querySelectorAll('label')] .find(x => [...x.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join("").trim() === ${JSON.stringify(label)})?.querySelector('input, select');
+                if (!control) return false;
+                const value = ${JSON.stringify(value)};
+                if (control.tagName === 'SELECT') {
+                    const option = [...control.options].find(x => x.textContent.trim() === value || x.value === value);
+                    if (!option) return false;
+                    control.value = option.value;
+                } else control.value = value;
+                control.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
+                return true;
+            })()`);
+            async function setup(code, existing, hybrid = false) {
+                await navigate(path);
+                await click('Create season');
+                await until(() => contains('Save Draft season'), 'League setup did not open');
+                await until(() => evaluate("(() => { const control = document.getElementById('league-season-game'); const choice = [...(control?.options ?? [])].find(x => x.textContent.trim() === 'Phase One Browser Game'); if (!choice) return false; control.value = choice.value; control.dispatchEvent(new Event('change', { bubbles: true })); return true; })()"), 'League game option did not load');
+                assert.equal(await set('Season code', code), true);
+                assert.equal(await set('Season name', 'Browser Season ' + code), true);
+                for (let ordinal = 1; ordinal <= 2; ordinal++) {
+                    const name = existing[ordinal - 1];
+                    if (name) {
+                        assert.equal(await set('Tournament setup', 'Link Existing Tournament', ordinal), true);
+                        await until(() => set('Existing tournament', name, ordinal), 'Existing tournament option unavailable: ' + name);
+                    } else {
+                        assert.equal(await set('Tournament name', code + ' New Tier ' + ordinal, ordinal), true);
+                    }
+                }
+                if (hybrid) assert.equal(await set('Admission mode', 'Hybrid', 1), true);
+                await click('Save Draft season');
+                await until(() => evaluate('location.pathname.startsWith("/admin/league-seasons/")'), 'Draft season failed to save: ' + code);
+                await until(() => contains('Activate season'), 'Created season details did not load: ' + code);
+                if (hybrid) {
+                    await click('Activate season');
+                    await until(() => evaluate("document.querySelector('[role=alert]')?.textContent.includes('qualification invitations')"), 'Hybrid activation was not rejected');
+                } else {
+                    await click('Activate season');
+                    await until(() => contains('Tournament links, capacities, admission modes, and place allocations are frozen.'), 'Season did not activate: ' + code);
+                }
+            }
+            await setup('NEW', [null, null]);
+            await setup('LINK', ['Phase One Existing 1', 'Phase One Existing 2']);
+            await setup('MIXED', [null, 'Phase One Existing 3'], true);
+            await navigate(path + '/' + process.env.ALPHAMODE_LEAGUE_SEASON_BROWSER);
+            await until(() => contains('3 eligible'), 'Roster readiness did not load');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'League admin page overflows at ' + width);
+            }
+            assert.equal(await set('Underfilled approval reason', 'Three eligible entrants reviewed', null, 'input'), true);
+            await click('Approve underfilled roster');
+            await until(() => contains('Underfilled roster approved for this revision.'), 'Approval did not persist');
+            await click('Reconcile and lock roster');
+            await until(() => contains('Roster reconciled and locked'), 'Roster lock did not persist');
+            assert.equal(await contains('Roster unlocked'), true);
+            const fixturePath = await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent.trim() === 'Fixtures').getAttribute('href')");
+            await navigate(fixturePath);
+            await click('Generate fixtures');
+            await until(() => evaluate("(() => { const b = document.querySelector('.confirm-dialog .confirm-button.danger:not(:disabled)'); if (!b) return false; b.click(); return true; })()"), 'Fixture confirmation did not open');
+            await until(() => contains('saved tournament fixtures'), 'Fixture page did not confirm saved matches');
+            await navigate(path + '/' + process.env.ALPHAMODE_LEAGUE_SEASON_BROWSER);
+            await until(() => contains('Fixtures generated'), 'Fixtures did not generate');
+            assert.equal(await contains('Roster unlocked'), true);
+            console.log('Authenticated League Seasons setup and roster verification passed.');
+            return;
+        }
+
         if (process.env.ALPHAMODE_RECONCILIATION_BROWSER === 'true') {
             const path = '/admin/payments/reconciliation';
             await navigate(path);

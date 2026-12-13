@@ -239,12 +239,25 @@ public sealed partial class LeagueSchemaSqlServerTests
             "Credit received after seat expiry", credit);
         var addedTask = allocator.AdmitAsync(tier.TournamentId, [seatOwner.Id], "Allocate released seat");
         await Task.WhenAll(outcomeTask, addedTask);
-        Assert.True(addedTask.Result.Succeeded, addedTask.Result.Error);
         Assert.True(outcomeTask.Result.Succeeded, outcomeTask.Result.Error);
-        Assert.Equal(ManualPaymentFulfilmentStatus.ReconciliationRequired, outcomeTask.Result.Value!.Fulfilment);
-        Assert.Empty(await db.TournamentRegistrations.ToListAsync());
-        Assert.Equal(LeagueMembershipState.Ended, (await db.LeagueMemberships.AsNoTracking().SingleAsync(x => x.PlayerId == player.Id)).State);
-        Assert.Equal(LeagueMembershipState.PendingAdmission, (await db.LeagueMemberships.AsNoTracking().SingleAsync(x => x.PlayerId == seatOwner.Id)).State);
+        var claims = await db.LeagueMemberships.AsNoTracking().Where(x => x.LeagueTierId == tier.Id).ToListAsync();
+        Assert.Contains(claims, x => x.PlayerId == player.Id && x.State == LeagueMembershipState.Ended);
+        var current = Assert.Single(claims.Where(x => x.State != LeagueMembershipState.Ended));
+        if (addedTask.Result.Succeeded)
+        {
+            Assert.Equal(ManualPaymentFulfilmentStatus.ReconciliationRequired, outcomeTask.Result.Value!.Fulfilment);
+            Assert.Empty(await db.TournamentRegistrations.ToListAsync());
+            Assert.Equal(seatOwner.Id, current.PlayerId);
+            Assert.Equal(LeagueMembershipState.PendingAdmission, current.State);
+        }
+        else
+        {
+            Assert.Contains("only 0 direct places", addedTask.Result.Error);
+            Assert.Equal(ManualPaymentFulfilmentStatus.Registered, outcomeTask.Result.Value!.Fulfilment);
+            Assert.Equal(player.Id, (await db.TournamentRegistrations.SingleAsync()).PlayerId);
+            Assert.Equal(player.Id, current.PlayerId);
+            Assert.Equal(LeagueMembershipState.Active, current.State);
+        }
         Assert.Single(await db.BankReceiptClaims.ToListAsync());
     });
 

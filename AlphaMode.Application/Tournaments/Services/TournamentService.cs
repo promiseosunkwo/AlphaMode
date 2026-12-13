@@ -1,3 +1,4 @@
+using AlphaMode.Application.Leagues.Interfaces;
 using System.Text.RegularExpressions;
 using AlphaMode.Application.Common.Interfaces;
 using AlphaMode.Application.Common.Models;
@@ -17,13 +18,15 @@ public class TournamentService : ITournamentService
 
     private readonly QualificationOptions _qualification;
     private readonly ITournamentRegistrationLock _registrationLock;
+    private readonly ILeagueTransaction? _leagueTransaction;
 
-    public TournamentService(IApplicationDbContext context, QualificationOptions qualification, ITournamentRegistrationLock registrationLock, IQualificationAdministrator? actor = null)
+    public TournamentService(IApplicationDbContext context, QualificationOptions qualification, ITournamentRegistrationLock registrationLock, IQualificationAdministrator? actor = null, ILeagueTransaction? leagueTransaction = null)
     {
         _context = context;
         _actor = actor;
         _qualification = qualification;
         _registrationLock = registrationLock;
+        _leagueTransaction = leagueTransaction;
     }
 
     public async Task<Result<IReadOnlyList<AdminLookupOption>>> GetAdminOptionsAsync(bool includeHidden = false, CancellationToken cancellationToken = default)
@@ -228,7 +231,9 @@ public class TournamentService : ITournamentService
         return Result<TournamentDto>.Success(tournament);
     }
 
-    public async Task<Result<Guid>> CreateAsync(CreateTournamentRequest request, CancellationToken cancellationToken = default)
+    public Task<Result<Guid>> CreateAsync(CreateTournamentRequest request, CancellationToken cancellationToken = default) => CreateCoreAsync(request, Guid.NewGuid(), cancellationToken);
+
+    internal async Task<Result<Guid>> CreateCoreAsync(CreateTournamentRequest request, Guid tournamentId, CancellationToken cancellationToken)
     {
         if (!await _actor.IsAdministratorAsync())
             return Result<Guid>.Failure("Access denied.");
@@ -287,6 +292,7 @@ public class TournamentService : ITournamentService
 
         var tournament = new Tournament
         {
+            Id = tournamentId,
             Name = request.Name.Trim(),
             Description = request.Description?.Trim() ?? string.Empty,
             GameId = request.GameId,
@@ -365,12 +371,41 @@ public class TournamentService : ITournamentService
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
 
-        var qualifying = await _context.Tournaments.AnyAsync(t => t.Id == request.Id &&
-            t.EntryMode == TournamentEntryMode.TournamentWithQualifiers, cancellationToken);
-        return qualifying
-            ? await _registrationLock.ExecuteAsync(request.Id, token => UpdateInternalAsync(request, token), cancellationToken)
-            : await UpdateInternalAsync(request, cancellationToken);
+        var seasonId = await _context.LeagueTiers.Where(x => x.TournamentId == request.Id)
+            .Select(x => (Guid?)x.LeagueSeasonId).SingleOrDefaultAsync(cancellationToken);
+        if (seasonId is null)
+            return await _registrationLock.ExecuteAsync(request.Id, async ct =>
+                await _context.LeagueTiers.AnyAsync(x => x.TournamentId == request.Id, ct)
+                    ? Result.Failure("League linkage changed. Reload and try again.")
+                    : await UpdateInternalAsync(request, ct), cancellationToken);
+        if (_leagueTransaction is null) return Result.Failure("Linked tournament editing is unavailable.");
+        var outcome = await _leagueTransaction.ExecuteAsync(seasonId.Value, [request.Id], async ct =>
+        {
+            var link = await (from tier in _context.LeagueTiers
+                join season in _context.LeagueSeasons on tier.LeagueSeasonId equals season.Id
+                join tournament in _context.Tournaments on tier.TournamentId equals tournament.Id
+                where tier.TournamentId == request.Id && season.Id == seasonId.Value
+                select new { tier.Capacity, tier.ScheduledRosterLockAtUtc, season.State, Tournament = tournament }).SingleOrDefaultAsync(ct);
+            if (link is null) return Result<bool>.Failure("League linkage changed. Reload and try again.");
+            var current = link.Tournament;
+            if (request.GameId != current.GameId || request.Format != TournamentFormat.League ||
+                request.EntryMode != TournamentEntryMode.DirectEntry || request.MaxPlayers < link.Capacity ||
+                request.RegistrationDeadline is not { } deadline || deadline > link.ScheduledRosterLockAtUtc.UtcDateTime ||
+                request.TournamentStartDate < link.ScheduledRosterLockAtUtc.UtcDateTime || request.Legs is < 1 or > 2)
+                return Result<bool>.Failure("The edit would invalidate linked league settings.");
+            if (link.State != LeagueSeasonState.Draft &&
+                (request.MaxPlayers != current.MaxPlayers || request.RegistrationOpenDate != current.RegistrationOpenDate ||
+                 request.RegistrationDeadline != current.RegistrationDeadline || request.TournamentStartDate != current.StartDate ||
+                 request.TournamentEndDate != current.EndDate || request.EntryFee != current.EntryFee ||
+                 request.Legs != current.Legs || request.PointsForWin != current.PointsForWin ||
+                 request.PointsForDraw != current.PointsForDraw || request.PointsForLoss != current.PointsForLoss))
+                return Result<bool>.Failure("Competition settings are frozen after league activation.");
+            var result = await UpdateInternalAsync(request, ct);
+            return result.Succeeded ? Result<bool>.Success(true, result.Message) : Result<bool>.Failure(result.Error!);
+        }, cancellationToken);
+        return outcome.Succeeded ? Result.Success(outcome.Message) : Result.Failure(outcome.Error!);
     }
+
 
     private async Task<Result> UpdateInternalAsync(UpdateTournamentRequest request, CancellationToken cancellationToken)
     {
@@ -477,6 +512,17 @@ public class TournamentService : ITournamentService
     {
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
+
+        return await _registrationLock.ExecuteAsync(id, async ct =>
+        {
+            if (await _context.LeagueTiers.AnyAsync(x => x.TournamentId == id, ct))
+                return Result.Failure("A linked league tournament cannot be deleted.");
+            return await DeleteInternalAsync(id, ct);
+        }, cancellationToken);
+    }
+
+    private async Task<Result> DeleteInternalAsync(Guid id, CancellationToken cancellationToken)
+    {
 
         var tournament = await _context.Tournaments
             .FirstOrDefaultAsync(
