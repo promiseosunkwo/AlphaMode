@@ -1,0 +1,54 @@
+﻿@page "/admin/administrative-grants"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Services
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceScopeFactory Scopes
+@inject IConfiguration Configuration
+@inject IWebHostEnvironment Environment
+
+<PageTitle>Administrative grants | AlphaMode</PageTitle>
+<AdminPageHeader Title="Administrative grants" Description="Manage additional permissions. Admins can verify payments, approve paid transfers, and reconcile refunds through the Admin role." />
+@if (error is not null) { <p role="alert">@error</p> }
+@if (notice is not null) { <p role="status">@notice</p> }
+<section class="adm-panel">
+    <label>Administrator user ID <input required maxlength="450" @bind="target" /></label>
+    <label>Permission
+        <select @bind="grant">
+            <option value="">Select a permission</option>
+            @foreach (var option in AdministrativeGrantManagementService.AvailableGrants.Where(option =>
+                option != DatabaseAdministrativeGrantReader.PilotAdminProvision ||
+                Environment.IsDevelopment() && Configuration.GetValue<bool>("DevelopmentPilot:Enabled")))
+            {
+                <option value="@option">@option</option>
+            }
+        </select>
+    </label>
+    <label>Reason <input required maxlength="500" @bind="reason" /></label>
+    <button class="adm-button primary" disabled="@busy" @onclick="() => SetAsync(true)">Assign grant</button>
+    <button class="adm-button secondary" disabled="@busy" @onclick="() => SetAsync(false)">Revoke grant</button>
+</section>
+
+@code {
+    private string target = "", grant = "", reason = "";
+    private string? error, notice;
+    private bool busy;
+
+    private async Task SetAsync(bool assign)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<AdministrativeGrantManagementService>()
+                .SetAsync(target.Trim(), grant, assign, reason);
+            if (!result.Succeeded) error = result.Error;
+            else notice = result.Value ? "Administrative grant updated." : "The grant was already in the requested state.";
+        }
+        catch (Exception) { error = "The grant operation could not be completed."; }
+        finally { busy = false; }
+    }
+}

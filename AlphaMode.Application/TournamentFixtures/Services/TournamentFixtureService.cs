@@ -580,6 +580,17 @@ public class TournamentFixtureService : ITournamentFixtureService
     }
 
 
+    internal static IReadOnlyList<Match> BuildQualificationPlayoff(Guid tournamentId, Guid gameId,
+        TournamentFormat format, IReadOnlyList<Guid> playerIds)
+    {
+        var players = playerIds.Select(id => new EligiblePlayer(id, id.ToString("N"), 0)).ToArray();
+        var matches = format == TournamentFormat.League
+            ? BuildLeagueMatches(tournamentId, gameId, players, 1)
+            : BuildSingleEliminationMatches(tournamentId, gameId, players);
+        foreach (var match in matches) match.IsRanked = false;
+        return matches;
+    }
+
     private static List<LeaguePairing>BuildLeaguePairings(IReadOnlyList<EligiblePlayer> sourcePlayers, int legs)
     {
         var players = sourcePlayers.Select(x =>

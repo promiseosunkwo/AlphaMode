@@ -1,0 +1,75 @@
+@page "/admin/pilot-admin-provisioning"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@using System.ComponentModel.DataAnnotations
+@using AlphaMode.Services
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceProvider Services
+
+<PageTitle>Pilot Admin provisioning | AlphaMode</PageTitle>
+
+@if (!allowed)
+{
+    <p role="alert">Access denied.</p>
+}
+else
+{
+    <AdminPageHeader Title="Pilot Admin provisioning" Description="Create a dedicated pilot Admin. Secure Identity onboarding is required before sign-in." />
+    @if (message is not null)
+    {
+        <p role="@(succeeded ? "status" : "alert")">@message</p>
+    }
+    <EditForm Model="Input" FormName="pilot-admin-provisioning" OnValidSubmit="ProvisionAsync" method="post" class="adm-panel">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+        <div>
+            <label for="pilot-account">Pilot account name</label>
+            <InputText id="pilot-account" @bind-Value="Input.AccountName" maxlength="48" autocomplete="off" />
+        </div>
+        <div>
+            <label for="pilot-reason">Reason</label>
+            <InputTextArea id="pilot-reason" @bind-Value="Input.Reason" maxlength="500" />
+        </div>
+        <InputText type="hidden" @bind-Value="Input.OperationId" />
+        <button type="submit" class="adm-button primary">Provision pilot Admin</button>
+    </EditForm>
+}
+
+@code {
+    [SupplyParameterFromForm]
+    private ProvisioningForm Input { get; set; } = new();
+
+    [CascadingParameter]
+    private HttpContext? RequestContext { get; set; }
+
+    private bool allowed, succeeded;
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        allowed = Services.GetService<PilotAdminProvisioning>() is { } service && await service.CanAccessAsync();
+        if (RequestContext is not null && HttpMethods.IsGet(RequestContext.Request.Method))
+            Input.OperationId = Guid.NewGuid().ToString("D");
+    }
+
+    private async Task ProvisionAsync()
+    {
+        if (!allowed || Services.GetService<PilotAdminProvisioning>() is not { } service)
+            return;
+
+        var operationId = Guid.TryParse(Input.OperationId, out var parsed) ? parsed : Guid.Empty;
+        var result = await service.ProvisionAsync(Input.AccountName, Input.Reason, operationId);
+        succeeded = result.Succeeded;
+        message = succeeded ? $"Pilot Admin provisioned. Identity ID {result.Value}. Sign-in remains locked pending secure onboarding." : result.Error;
+        if (succeeded) Input = new() { OperationId = Guid.NewGuid().ToString("D") };
+    }
+
+    private sealed class ProvisioningForm
+    {
+        [Required, StringLength(48)]
+        public string? AccountName { get; set; }
+        [Required, StringLength(500)]
+        public string? Reason { get; set; }
+        public string? OperationId { get; set; }
+    }
+}

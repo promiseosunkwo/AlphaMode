@@ -1,0 +1,211 @@
+@page "/admin/development-test-lab"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@using AlphaMode.Services
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@using Microsoft.AspNetCore.Http
+@inject NavigationManager Navigation
+@inject IServiceProvider Services
+
+<PageTitle>Development Test Lab | AlphaMode</PageTitle>
+
+@if (progress is null)
+{
+    <h1>Test Lab unavailable</h1>
+    <p>The Test Lab requires an enabled Development Pilot and a dedicated administrative grant.</p>
+}
+else
+{
+    <AdminPageHeader Title="Development Test Lab" Description="Run controlled scenarios in AlphaModePilotDb." />
+    @if (feedback is not null)
+    {
+        <p role="@(succeeded ? "status" : "alert")">@feedback</p>
+    }
+    <nav class="lab-controls" aria-label="Scenario selection">
+        <a href="/admin/development-test-lab">32-player championship</a>
+        <a href="/admin/development-test-lab?Scenario=QualificationSource">Qualification source</a>
+        <a href="/admin/development-test-lab?Scenario=CutoffTies">Independent cutoff ties</a>
+    </nav>
+    <section class="adm-panel lab-section">
+        <h2>@ScenarioLabel</h2>
+        <p>@progress.Players of 32 pilot players. @progress.Registered registered, @progress.CheckedIn checked in, @progress.CompletedMatches of @progress.TotalMatches matches complete.</p>
+        @if (progress.Tournament is { } tournament)
+        {
+            <p>Status <strong>@tournament.Status</strong> · Registration closes @tournament.RegistrationDeadline?.ToString("yyyy-MM-dd HH:mm 'UTC'")</p>
+        }
+        <EditForm Model="Input" FormName="pilot-lab" method="post" OnSubmit="RunAsync">
+            <div class="lab-controls">
+                <label>Operation
+                    <InputSelect @bind-Value="Input.Operation">
+                        <option value="GeneratePlayers">Generate players</option>
+                        <option value="Create">Create tournament</option>
+                        <option value="Register">Publish and register pilot players</option>
+                        <option value="CheckIn">Check in after registration closes</option>
+                        <option value="Fixtures">Generate fixtures</option>
+                        <option value="Start">Start tournament</option>
+                        <option value="Results">Simulate up to 32 valid results</option>
+                        <option value="Complete">Complete tournament</option>
+                        <option value="SignInAsPlayer">Replace this session with a pilot player</option>
+                    </InputSelect>
+                </label>
+                <label>Registration window in minutes <InputNumber min="2" max="120" @bind-Value="Input.RegistrationMinutes" /></label>
+                <label>Pilot player slot <InputNumber min="1" max="32" @bind-Value="Input.PlayerSlot" /></label>
+            </div>
+            <label class="lab-confirm"><InputCheckbox @bind-Value="Input.Confirmed" /> I confirm this operation in AlphaModePilotDb.</label>
+            <button class="adm-button primary" type="submit">Run operation</button>
+        </EditForm>
+    </section>
+    <section class="adm-panel lab-section">
+        <h2>Pilot settlement evidence</h2>
+        <p>Verify the synthetic fixture and prepared evidence before recording a simulated settlement. No funds move.</p>
+        @if (settlementFeedback is not null)
+        {
+            <p role="@(settlementSucceeded ? "status" : "alert")">@settlementFeedback</p>
+        }
+        <EditForm Model="Settlement" FormName="pilot-settlement" method="post" OnSubmit="RunSettlementAsync">
+            <div class="lab-controls">
+                <label>Settlement operation
+                    <InputSelect @bind-Value="Settlement.Action">
+                        <option value="Provision">Provision a synthetic receiving fixture</option>
+                        <option value="VerifyFixture">Verify synthetic routing and ownership</option>
+                        <option value="Prepare">Prepare simulated settlement evidence</option>
+                        <option value="Verify">Verify prepared evidence</option>
+                        <option value="OpenCase">Open simulated reconciliation case</option>
+                        <option value="MarkRefundRequired">Mark simulated refund required</option>
+                    </InputSelect>
+                </label>
+                <label>Fixture, operation, or receipt ID <InputText @bind-Value="Settlement.OperationId" /></label>
+                <label>Payment request or refund case ID <InputText @bind-Value="Settlement.SubjectId" /></label>
+                <label>Refund amount <InputNumber min="0.01" step="0.01" @bind-Value="Settlement.RefundAmount" /></label>
+            </div>
+            <label class="lab-confirm"><InputCheckbox @bind-Value="Settlement.IsRefund" /> Refund evidence</label>
+            <label class="lab-confirm"><InputCheckbox @bind-Value="Settlement.Confirmed" /> I confirm this simulated operation.</label>
+            <button class="adm-button primary" type="submit">Run settlement operation</button>
+        </EditForm>
+    </section>
+    @if (progress.Standings.Count > 0)
+    {
+        <section class="adm-panel lab-section">
+            <h2>Recorded standings</h2>
+            <div class="lab-table" tabindex="0" role="region" aria-label="Recorded standings">
+                <table>
+                    <thead><tr><th>Player</th><th>Played</th><th>Points</th><th>Goal difference</th><th>Goals scored</th><th>Wins</th></tr></thead>
+                    <tbody>
+                    @foreach (var row in progress.Standings)
+                    {
+                        <tr><td>@row.Player.GamerTag</td><td>@row.Played</td><td>@row.Points</td><td>@row.ScoreDifference</td><td>@row.ScoreFor</td><td>@row.Wins</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+    <section class="adm-panel lab-section">
+        <h2>Recent operations</h2>
+        @if (progress.History.Count == 0)
+        {
+            <p>No operations recorded.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var item in progress.History)
+                {
+                    <li>@item.CreatedDate.ToString("yyyy-MM-dd HH:mm:ss 'UTC'") · @item.EntityId · @item.Action · @item.Changes</li>
+                }
+            </ul>
+        }
+    </section>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "Scenario")] public string? RequestedScenario { get; set; }
+    [SupplyParameterFromForm(FormName = "pilot-lab", Name = "Input")]
+    private LabInput? PostedInput { get; set; }
+    [SupplyParameterFromForm(FormName = "pilot-settlement", Name = "Settlement")]
+    private SettlementInput? PostedSettlement { get; set; }
+    private readonly LabInput defaultInput = new();
+    private readonly SettlementInput defaultSettlement = new();
+    private LabInput Input => PostedInput ?? defaultInput;
+    private SettlementInput Settlement => PostedSettlement ?? defaultSettlement;
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+    private DevelopmentTestLab.Progress? progress;
+    private DevelopmentTestLab.Scenario Scenario;
+    private string? feedback;
+    private bool succeeded;
+    private string? settlementFeedback;
+    private bool settlementSucceeded;
+    private string ScenarioLabel => Scenario switch
+    {
+        DevelopmentTestLab.Scenario.Championship => "AlphaMode Test Championship",
+        DevelopmentTestLab.Scenario.QualificationSource => "AlphaMode Test Qualification Source",
+        _ => "AlphaMode Test Qualification Cutoff Ties"
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var validScenario = string.IsNullOrEmpty(RequestedScenario) ||
+            Enum.TryParse(RequestedScenario, out Scenario) && Enum.IsDefined(Scenario);
+        progress = validScenario && Services.GetService<DevelopmentTestLab>() is { } lab
+            ? await lab.GetAsync(Scenario, HttpContext.RequestAborted) : null;
+        if (progress is null) HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+    }
+
+    private async Task RunAsync(EditContext context)
+    {
+        if (progress is null || Services.GetService<DevelopmentTestLab>() is not { } lab) return;
+        var result = await lab.RunAsync(Scenario, Input.Operation, Input.Confirmed, Input.PlayerSlot,
+            Input.RegistrationMinutes, HttpContext.RequestAborted);
+        succeeded = result.Succeeded;
+        feedback = result.Message ?? result.Error;
+        Input.Confirmed = false;
+        if (succeeded && Input.Operation == DevelopmentTestLab.Operation.SignInAsPlayer)
+            Navigation.NavigateTo("/", forceLoad: true);
+        progress = await lab.GetAsync(Scenario, HttpContext.RequestAborted);
+    }
+
+    private sealed class LabInput
+    {
+        public DevelopmentTestLab.Operation Operation { get; set; }
+        public int RegistrationMinutes { get; set; } = 10;
+        public int PlayerSlot { get; set; } = 1;
+        public bool Confirmed { get; set; }
+    }
+
+    private async Task RunSettlementAsync(EditContext context)
+    {
+        if (progress is null || Services.GetService<PilotSettlementSimulation>() is not { } simulator) return;
+        if (!Settlement.Confirmed || !Guid.TryParse(Settlement.OperationId, out var operation))
+        {
+            settlementFeedback = "Enter a fixture or operation ID and confirm the simulation.";
+            return;
+        }
+        var token = HttpContext.RequestAborted;
+        var result = Settlement.Action switch
+        {
+            SettlementAction.Provision => await simulator.ProvisionAsync(operation, token),
+            SettlementAction.VerifyFixture => await simulator.VerifyFixtureAsync(operation, token),
+            SettlementAction.Prepare when Guid.TryParse(Settlement.SubjectId, out var subject) =>
+                await simulator.PrepareAsync(operation, subject, Settlement.IsRefund, Settlement.RefundAmount, token),
+            SettlementAction.Verify => await simulator.VerifyAsync(operation, Settlement.IsRefund, token),
+            SettlementAction.OpenCase => await simulator.UpdateCaseAsync(operation, false, token),
+            SettlementAction.MarkRefundRequired => await simulator.UpdateCaseAsync(operation, true, token),
+            _ => AlphaMode.Application.Common.Models.Result.Failure("Select an operation and enter the payment request or refund case ID when preparing evidence.")
+        };
+        settlementFeedback = result.Message ?? result.Error;
+        settlementSucceeded = result.Succeeded;
+        Settlement.Confirmed = false;
+    }
+
+    private enum SettlementAction { Provision, VerifyFixture, Prepare, Verify, OpenCase, MarkRefundRequired }
+
+    private sealed class SettlementInput
+    {
+        public SettlementAction Action { get; set; }
+        public string? OperationId { get; set; }
+        public string? SubjectId { get; set; }
+        public decimal? RefundAmount { get; set; }
+        public bool IsRefund { get; set; }
+        public bool Confirmed { get; set; }
+    }
+}

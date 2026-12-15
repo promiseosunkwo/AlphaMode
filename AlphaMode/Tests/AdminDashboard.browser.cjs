@@ -78,7 +78,10 @@ async function verify() {
                 'Browser sign-in did not reach the signed-in page');
         }
 
-        await navigate('/admin/dashboard');
+        const completionRoutes = process.env.ALPHAMODE_LEAGUE_COMPLETION_BROWSER?.split(',')
+            .map(id => '/admin/league-seasons/' + id);
+        const adminRoute = completionRoutes?.[0] ?? '/admin/dashboard';
+        await navigate(adminRoute);
         await waitPath('/login');
         assert.equal(await contains('Draft tournaments'), false);
         await signIn(player);
@@ -208,11 +211,184 @@ async function verify() {
             }
             console.log('Authenticated Player Portal pagination passed at 1440, 1024, 768, and 390 pixels.');
         }
-        await navigate('/admin/dashboard');
+        await navigate(adminRoute);
         await waitPath('/Account/AccessDenied');
         assert.equal(await contains('Draft tournaments'), false);
         await cdp.call('Network.clearBrowserCookies');
         await signIn(admin, process.env.ALPHAMODE_BROWSER_TEST_ADMIN_PASSWORD ?? password);
+        if (completionRoutes) {
+            const action = label => `[...document.querySelectorAll('button')].find(button =>
+                button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled)`;
+            const click = label => until(() => evaluate(`(() => {
+                const button = ${action(label)};
+                button?.click();
+                return Boolean(button);
+            })()`), 'Missing completion action ' + label);
+            const state = value => evaluate(`document.querySelector('.adm-panel h2')?.nextElementSibling
+                ?.textContent.trim().endsWith(' ' + ${JSON.stringify(value)}) === true`);
+
+            for (const [index, route] of completionRoutes.slice(1).entries()) {
+                await navigate(route);
+                await until(() => contains('Complete the Tier ' + (index + 1) + ' tournament'), 'Incomplete tier was not reported');
+                assert.equal(await evaluate(`Boolean(${action('Complete Season')})`), false);
+            }
+            await navigate(completionRoutes[0]);
+            await until(() => state('Active'), 'Active season did not load');
+            await click('Complete Season');
+            await until(() => contains('Complete this season now that both tier tournaments have finished?'),
+                'Completion confirmation did not appear');
+            assert.equal(await state('Active'), true, 'Season changed before confirmation');
+            await click('Confirm season completion');
+            await until(() => contains('Season completed.'), 'Completion feedback did not appear');
+            await until(() => state('Completed'), 'Season did not reach Completed');
+            const originalDocument = await evaluate('performance.timeOrigin');
+            await cdp.call('Page.reload');
+            await until(() => evaluate(`performance.timeOrigin !== ${originalDocument}`), 'The season page did not reload');
+            await until(() => state('Completed'), 'Completed state did not survive reload');
+            assert.equal(await evaluate(`Boolean(${action('Complete Season')})`), false);
+            console.log('PASS authenticated season completion, confirmation, reload, and incomplete-tier and unauthorized route checks.');
+            return;
+        }
+        if (process.env.ALPHAMODE_PAID_LEAGUE_TRANSFER_BROWSER) {
+            const click = label => until(() => evaluate(`(() => {
+                const button = [...document.querySelectorAll('button')]
+                    .find(item => item.textContent.trim() === ${JSON.stringify(label)} && !item.disabled);
+                if (!button) return false;
+                button.click();
+                return true;
+            })()`), 'Missing paid transfer action: ' + label);
+            const responsive = async name => {
+                for (const width of [1440, 1024, 768, 390]) {
+                    await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, name + ' overflows at ' + width);
+                }
+            };
+            await navigate('/admin/payments/verification');
+            await click('Review');
+            await until(() => contains('Fixture payer'), 'Player payment evidence did not load');
+            await evaluate(`(() => {
+                const fields = {
+                    'verification-note': 'Matched against the bank statement',
+                    'bank-transaction': 'BROWSER-TIER-TWO-CREDIT',
+                    'credited-amount': '25',
+                    'credited-currency': 'NGN',
+                    'bank-posted': new Date(Date.now() - 1000).toISOString().slice(0, 19)
+                };
+                for (const [id, value] of Object.entries(fields)) {
+                    const input = document.getElementById(id);
+                    input.value = value;
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            })()`);
+            assert.equal(await evaluate("document.getElementById('independent-confirmed').validity.valueMissing"), true);
+            await evaluate("document.getElementById('independent-confirmed').click()");
+            await click('Save decision');
+            await until(async () => {
+                const error = await evaluate("document.querySelector('[role=alert]')?.textContent.trim()");
+                if (error) throw new Error('Tier 2 verification: ' + error);
+                return contains('Verification decision saved.');
+            }, 'Tier 2 bank credit was not verified');
+            await until(() => contains('BROWSER-TIER-TWO-CREDIT'), 'Verified credit was missing from the payment record');
+            await navigate(process.env.ALPHAMODE_QUALIFICATION_PLAYOFF_BROWSER);
+            await click('Offer next qualification place');
+            await until(() => contains('Qualification invitation issued.'), 'Tier 1 invitation was not issued');
+            await cdp.call('Network.clearBrowserCookies');
+            await signIn(player);
+            await navigate('/dashboard/league-invitations');
+            await click('Request Tier 1 transfer');
+            await waitPath('/dashboard/league-transfers');
+            await until(() => contains('Awaiting financial approval'), 'Player transfer request was not recorded');
+            await responsive('Player transfer request');
+            await navigate('/admin/league-transfers');
+            await waitPath('/Account/AccessDenied');
+            await cdp.call('Network.clearBrowserCookies');
+            await signIn(admin, process.env.ALPHAMODE_BROWSER_TEST_ADMIN_PASSWORD ?? password);
+            await navigate('/admin/league-transfers');
+            await click('Review approval');
+            await until(() => contains('Allocate NGN 25.00'), 'Approved allocation preview did not load');
+            await responsive('Admin financial review');
+            await evaluate(`(() => {
+                const input = [...document.querySelectorAll('label')].find(item => item.textContent.includes('Approval reason')).querySelector('input');
+                input.value = 'Independently reviewed ownership and original credit';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+            await click('Approve exact terms');
+            await until(() => contains('Transfer terms approved.'), 'Financial approval was not recorded');
+            await cdp.call('Network.clearBrowserCookies');
+            await signIn(player);
+            await navigate('/dashboard/league-transfers');
+            await until(() => contains('Credit carried forward NGN 25.00'), 'Player exact terms did not render');
+            await responsive('Player transfer terms');
+            await click('Accept these exact terms');
+            await until(() => contains('Transferred to Tier 1.'), 'Tier 1 transfer did not complete');
+            await responsive('Completed Tier 1 transfer');
+            console.log('Authenticated paid Tier 1 request, Admin approval, consent and commit passed at all four widths.');
+            return;
+        }
+
+        if (process.env.ALPHAMODE_QUALIFICATION_PLAYOFF_BROWSER) {
+            const qualificationPath = process.env.ALPHAMODE_QUALIFICATION_PLAYOFF_BROWSER;
+            const click = label => until(() => evaluate(`(() => {
+                const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled);
+                if (!b) return false;
+                b.click();
+                return true;
+            })()`), 'Missing qualification action: ' + label);
+            const set = (label, value) => until(() => evaluate(`(() => {
+                const field = [...document.querySelectorAll('label')].find(x => [...x.childNodes]
+                    .filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim() === ${JSON.stringify(label)})?.querySelector('select, input');
+                if (!field) return false;
+                const value = ${JSON.stringify(value)};
+                if (field.tagName === 'SELECT') {
+                    const option = [...field.options].find(x => x.textContent.trim() === value);
+                    if (!option) return false;
+                    field.value = option.value;
+                } else field.value = value;
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+            })()`), 'Missing qualification field: ' + label);
+            await navigate(qualificationPath);
+            await set('Source tournament', 'League qualification browser source');
+            await click('Save qualification rule');
+            await until(() => contains('Qualification rule saved.'), 'Rule confirmation did not render');
+            await click('Capture qualification candidates');
+            await until(() => contains('Official playoff required'), 'The disputed cutoff did not render');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Qualification page overflows at ' + width);
+            }
+            await click('Create official playoff');
+            await click('Enter score');
+            await set('Home goals', '1');
+            await set('Away goals', '0');
+            await click('Save official score');
+            await until(() => contains('Official score saved.'), 'Playoff score confirmation did not render');
+            await click('Finalize playoff');
+            await until(() => contains('Playoff finalized.'), 'Playoff finalization did not render');
+            await navigate('/admin/league-transfers');
+            await until(() => contains('No transfers requested.'), 'Admin transfer workspace did not load');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Admin transfer workspace overflows at ' + width);
+            }
+            await cdp.call('Network.clearBrowserCookies');
+            await signIn(player);
+            await navigate('/dashboard/league-invitations');
+            await until(() => contains('No league invitations'), 'Player invitation inbox did not load');
+            await navigate('/dashboard/league-transfers');
+            await until(() => contains('No paid Tier 1 opportunities.'), 'Player transfer workspace did not load');
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Player transfer workspace overflows at ' + width);
+            }
+            await navigate('/admin/league-transfers');
+            await waitPath('/Account/AccessDenied');
+            await navigate(qualificationPath);
+            await waitPath('/Account/AccessDenied');
+            console.log('Authenticated qualification setup, decisive playoff, and invite inbox checks passed at 1440, 1024, 768 and 390 pixels.');
+            return;
+        }
+
         if (process.env.ALPHAMODE_LEAGUE_RECOVERY_BROWSER) {
             const path = '/admin/league-seasons/' + process.env.ALPHAMODE_LEAGUE_RECOVERY_BROWSER;
             await navigate(path);
@@ -300,7 +476,8 @@ async function verify() {
                 await until(() => contains('Activate season'), 'Created season details did not load: ' + code);
                 if (hybrid) {
                     await click('Activate season');
-                    await until(() => evaluate("document.querySelector('[role=alert]')?.textContent.includes('qualification invitations')"), 'Hybrid activation was not rejected');
+                    await until(() => evaluate("document.querySelector('[role=alert]')?.textContent.includes('Qualification activation is disabled.')"), 'Hybrid activation was not rejected');
+                    assert.equal(await contains('Tournament links, capacities, admission modes, and place allocations are frozen.'), false);
                 } else {
                     await click('Activate season');
                     await until(() => contains('Tournament links, capacities, admission modes, and place allocations are frozen.'), 'Season did not activate: ' + code);
@@ -378,11 +555,20 @@ async function verify() {
             await evaluate(`[...document.querySelectorAll('tbody tr')].find(row => row.innerText.includes('Browser unused account'))
                 .querySelector('button:last-child').click()`);
             await click('Delete unused account');
+            await until(() => contains('Permanently remove this unused account.'), 'Delete confirmation did not render');
             await setBankField('Reason', 'Delete unused browser fixture', 'input');
             await click('Confirm');
             await until(() => contains('Unused account deleted.'), 'Unused account was not deleted');
             assert.equal(await contains('Browser unused account'), false);
             assert.equal(await evaluate('performance.timeOrigin'), bankPageTimeOrigin, 'Bank management triggered a full reload');
+            await navigate('/admin/bank-accounts/ownership');
+            await waitPath('/admin/bank-accounts/ownership');
+            await until(() => contains('Add operating entity'), 'Operating entity workspace did not load');
+            assert.equal(await contains('1234567890'), false);
+            for (const width of [1440, 1024, 768, 390]) {
+                await cdp.call('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Ownership workspace overflows at ' + width);
+            }
             await navigate(path);
             await until(() => contains('reconciliation-browser'), 'Reconciliation list did not reload');
             await click('Review');

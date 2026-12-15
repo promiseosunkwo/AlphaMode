@@ -1,0 +1,152 @@
+@page "/dashboard/league-invitations"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@layout AlphaMode.Components.Layout.UserLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Payments
+@using AlphaMode.Application.PlayerTournamentRegistrations.Services
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Domain.Enums
+@using AlphaMode.Components.Sections.UserSectionComponents
+@inject NavigationManager Navigation
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>League invitations | AlphaMode</PageTitle>
+<PortalPageHeader Eyebrow="Competition" Title="League invitations" Description="Review qualification offers and continue to payment when required." />
+
+@if (error is not null) { <p role="alert">@error</p> }
+@if (loading) { <PortalSkeleton Label="Loading league invitations" /> }
+else if (offers.Count == 0)
+{
+    <div class="portal-empty-state"><h3>No league invitations</h3></div>
+}
+else
+{
+    @foreach (var offer in offers)
+    {
+        <article class="portal-panel" @key="offer.Id">
+            <h3>@offer.Tournament</h3>
+            <p>@offer.Season · Tier @offer.Tier · @offer.State</p>
+            <p>Offer deadline <time datetime="@offer.Deadline.ToString("O")">@offer.Deadline.ToLocalTime().ToString("g")</time></p>
+            @if (offer.State == LeagueInvitationState.Pending)
+            {
+                @if (offer.HasPaidTierTwoPlace)
+                {
+                                        <p>Your Tier 2 place stays active until a Tier 1 transfer commits.</p>
+                    <button type="button" class="portal-button primary" disabled="@busy" @onclick="() => RequestTransferAsync(offer.Id)">Request Tier 1 transfer</button>
+                    <a class="portal-button subtle" href="/dashboard/league-transfers">View transfer terms and history</a>
+                    <button type="button" class="portal-button subtle" disabled="@busy" @onclick="() => ConfirmRetain(offer.Id)">Retain Tier 2</button>
+                    @if (retaining == offer.Id)
+                    {
+                        <label>Reason <input maxlength="500" @bind="retainReason" @bind:event="oninput" /></label>
+                        <button type="button" class="portal-button primary" disabled="@(busy || string.IsNullOrWhiteSpace(retainReason))" @onclick="() => RespondAsync(offer, false)">Confirm and retain Tier 2</button>
+                    }
+                }
+                else
+                {
+                <p>@(offer.RequiresPayment ? "A bank transfer is required after acceptance." : "No entry payment required.")</p>
+                <button type="button" class="portal-button primary" disabled="@busy" @onclick="() => RespondAsync(offer, true)">Accept</button>
+                <button type="button" class="portal-button subtle" disabled="@busy" @onclick="() => RespondAsync(offer, false)">Decline</button>
+                }
+            }
+            else if (offer.PaymentDeadline is { } deadline)
+            {
+                <p>Payment deadline <time datetime="@deadline.ToString("O")">@deadline.ToLocalTime().ToString("g")</time></p>
+                @if (deadline > DateTimeOffset.UtcNow)
+                {
+                    <button type="button" class="portal-button primary" disabled="@busy" @onclick="() => CheckoutAsync(offer)">Continue to bank transfer</button>
+                }
+            }
+        </article>
+    }
+}
+
+@code {
+    private IReadOnlyList<LeaguePlayerInvitation> offers = [];
+    private string? error;
+    private bool loading = true;
+    private bool busy;
+    private Guid? retaining;
+    private string retainReason = string.Empty;
+
+    private void ConfirmRetain(Guid invitationId)
+    {
+        retaining = invitationId;
+        retainReason = string.Empty;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>()
+                .InboxAsync(services.GetRequiredService<IQualificationAdministrator>());
+            offers = result.Value ?? [];
+            if (!result.Succeeded) error = result.Error;
+        }
+        catch (Exception) { error = "League invitations could not be loaded."; }
+        finally { loading = false; }
+    }
+
+    private async Task RespondAsync(LeaguePlayerInvitation offer, bool accept)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().RespondAsync(offer.Id, accept,
+                services.GetRequiredService<IQualificationAdministrator>(), services.GetRequiredService<TournamentPlayerRegistrationService>(), retainReason: retaining == offer.Id ? retainReason : null);
+            if (!result.Succeeded) error = result.Error;
+            await LoadAsync();
+        }
+        catch (Exception) { error = "Your response could not be saved."; }
+        finally { busy = false; }
+    }
+
+    private async Task RequestTransferAsync(Guid invitation)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().RequestPaidTransferAsync(invitation,
+                services.GetRequiredService<IQualificationAdministrator>());
+            if (result.Succeeded) Navigation.NavigateTo("/dashboard/league-transfers");
+            else error = result.Error;
+        }
+        catch (Exception) { error = "The transfer request could not be saved."; }
+        finally { busy = false; }
+    }
+
+    private async Task CheckoutAsync(LeaguePlayerInvitation offer)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IManualCheckoutService>()
+                .IssueAsync(offer.TournamentId, offer.ReservationId);
+            if (result.Succeeded) Navigation.NavigateTo($"/dashboard/manual-payment/{result.Value}");
+            else error = result.Error;
+        }
+        catch (Exception) { error = "Checkout could not be opened."; }
+        finally { busy = false; }
+    }
+}

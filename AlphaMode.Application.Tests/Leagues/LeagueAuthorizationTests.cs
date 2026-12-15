@@ -11,12 +11,12 @@ public sealed class LeagueAuthorizationTests
     {
         foreach (var permission in Enum.GetValues<LeaguePermission>())
         {
-            Assert.Equal("test-admin", await new LeagueAuthorization(TestActor.Admin).GetAuthorizedActorIdAsync(permission));
+            Assert.Equal("test-admin", await new LeagueAuthorization(TestActor.Admin, TestAdministrativeGrants.AllFixtureGrants).GetAuthorizedActorIdAsync(permission));
             Assert.Null(await new LeagueAuthorization(new TestActor("player")).GetAuthorizedActorIdAsync(permission));
             Assert.Null(await new LeagueAuthorization(new TestActor(null)).GetAuthorizedActorIdAsync(permission));
             Assert.Null(await new LeagueAuthorization(new TestActor(" ", admin: true)).GetAuthorizedActorIdAsync(permission));
         }
 
-        Assert.Null(await new LeagueAuthorization(TestActor.Admin).GetAuthorizedActorIdAsync((LeaguePermission)999));
+        Assert.Null(await new LeagueAuthorization(TestActor.Admin, TestAdministrativeGrants.AllFixtureGrants).GetAuthorizedActorIdAsync((LeaguePermission)999));
     }
 }

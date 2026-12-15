@@ -16,34 +16,23 @@
 
 @if (loaded)
 {
-    var ngn = totals.FirstOrDefault(x => x.Currency == "NGN") ?? new("NGN", 0, 0, 0, 0, 0);
-    <section class="adm-panel" aria-label="NGN bank transfer totals">
-        <h2>NGN bank transfer totals</h2>
-        <dl class="reconciliation-totals">
-            <div><dt>Gross verified credits</dt><dd>@Money(ngn.Currency, ngn.Verified)</dd></div>
-            <div><dt>Fulfilled into registrations</dt><dd>@Money(ngn.Currency, ngn.Fulfilled)</dd></div>
-            <div><dt>Awaiting reconciliation</dt><dd>@Money(ngn.Currency, ngn.AwaitingReconciliation)</dd></div>
-            <div><dt>Completed external refunds</dt><dd>@Money(ngn.Currency, ngn.Refunded)</dd></div>
-            <div><dt>Outstanding refund-required balances</dt><dd>@Money(ngn.Currency, ngn.OutstandingRefunds)</dd></div>
-        </dl>
-        @if (totals.Any(x => x.Currency != "NGN"))
-        {
-            <h3>Other currencies</h3>
-            <div class="adm-table-wrap">
-                <table class="adm-table">
-                    <thead><tr><th scope="col">Currency</th><th scope="col">Verified</th><th scope="col">Fulfilled</th>
-                        <th scope="col">Awaiting reconciliation</th><th scope="col">Refunded</th><th scope="col">Refund outstanding</th></tr></thead>
-                    <tbody>
-                        @foreach (var currency in totals.Where(x => x.Currency != "NGN"))
-                        {
-                            <tr><th scope="row">@currency.Currency</th><td>@currency.Verified.ToString("N2")</td>
-                                <td>@currency.Fulfilled.ToString("N2")</td><td>@currency.AwaitingReconciliation.ToString("N2")</td>
-                                <td>@currency.Refunded.ToString("N2")</td><td>@currency.OutstandingRefunds.ToString("N2")</td></tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
+    <section class="adm-panel" aria-label="Settlement totals">
+        <h2>Settlement totals</h2>
+        <div class="adm-table-wrap">
+            <table class="adm-table">
+                <thead><tr><th>Provenance</th><th>Currency</th><th>Recorded credit</th><th>Fulfilled</th>
+                    <th>Awaiting reconciliation</th><th>Refunded</th><th>Refund outstanding</th></tr></thead>
+                <tbody>
+                    @foreach (var total in totals)
+                    {
+                        <tr><th scope="row">@SettlementLabels.Text(total.Provenance)</th><td>@total.Currency</td>
+                            <td>@total.Verified.ToString("N2")</td><td>@total.Fulfilled.ToString("N2")</td>
+                            <td>@total.AwaitingReconciliation.ToString("N2")</td><td>@total.Refunded.ToString("N2")</td>
+                            <td>@total.OutstandingRefunds.ToString("N2")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     </section>
 }
 
@@ -99,7 +88,7 @@
         <h2>@active.Credit.Reference · @Label(active.Credit.State)</h2>
         <p>@active.Credit.Tournament · @active.Credit.Player · @active.Bank •••• @active.AccountEnding</p>
         <p>@active.OriginalReason</p>
-        <p>Bank credit @active.BankCreditReference · @Utc(active.BankPostedAt)</p>
+        <p>@SettlementLabels.Text(active.Credit.Provenance) · @active.BankCreditReference · @Utc(active.BankPostedAt)</p>
         <dl class="reconciliation-totals">
             <div><dt>Verified credit</dt><dd>@Money(active.Credit.Currency, active.Credit.Credit)</dd></div>
             <div><dt>Refunded</dt><dd>@Money(active.Credit.Currency, active.Refunded)</dd></div>
@@ -122,7 +111,11 @@
                 }
             </ul>
         }
-        @if (Actions(active.Credit.State) is { Length: > 0 } actions)
+        @if (active.Credit.Provenance == SettlementProvenance.PilotSimulated)
+        {
+            <p>Manage simulated cases and refunds in the <a href="/admin/development-test-lab">Test Lab</a>. Receipt ID @active.Credit.ReceiptId. Case ID @active.Credit.CaseId.</p>
+        }
+        else if (Actions(active.Credit.State) is { Length: > 0 } actions)
         {
             <form class="reconciliation-fields" @onsubmit="DecideAsync" @onsubmit:preventDefault>
                 <label>Action

@@ -18,6 +18,16 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
     public async Task<Result<ManualVerificationOutcome>> DecideAsync(Guid requestId, ManualPaymentDecisionKind decision,
         string? reason, BankCreditVerification? credit = null, string? playerMessage = null, CancellationToken token = default)
     {
+        return await DecideCoreAsync(requestId, decision, reason, credit, playerMessage, false, token);
+    }
+
+    internal Task<Result<ManualVerificationOutcome>> VerifyPilotCreditAsync(Guid requestId, BankCreditVerification evidence,
+        CancellationToken token) => DecideCoreAsync(requestId, ManualPaymentDecisionKind.Approve,
+            "Independent pilot simulation verification", evidence, null, true, token);
+
+    private async Task<Result<ManualVerificationOutcome>> DecideCoreAsync(Guid requestId, ManualPaymentDecisionKind decision,
+        string? reason, BankCreditVerification? credit, string? playerMessage, bool simulated, CancellationToken token)
+    {
         var actor = await AuthorizedActorAsync();
         if (actor is null) return Result<ManualVerificationOutcome>.Failure("Access denied.");
         reason = reason?.Trim();
@@ -36,6 +46,8 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
         var reference = credit?.TransactionId?.Trim().ToUpperInvariant();
         var currency = credit?.Currency?.Trim().ToUpperInvariant();
         var approve = decision == ManualPaymentDecisionKind.Approve;
+        if (approve && (reference?.StartsWith("SIM:", StringComparison.Ordinal) == true) != simulated)
+            return Result<ManualVerificationOutcome>.Failure("The settlement reference does not match this verification workflow.");
         if (approve && (credit is not { IndependentlyConfirmed: true } || reference is null ||
             reference.Length is < 1 or > 150 || reference.Any(char.IsControl) ||
             currency is null || currency.Length != 3 || currency.Any(c => c is < 'A' or > 'Z') ||
@@ -55,6 +67,11 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
             {
                 var now = clock.GetUtcNow();
                 var request = await db.ManualPaymentRequests.SingleOrDefaultAsync(x => x.Id == requestId, ct);
+                if (request is not null && (request.SettlementIntent == SettlementIntent.PilotSimulation) != simulated)
+                    return Result<ManualVerificationOutcome>.Failure("Use the verification workflow for this payment request.");
+                if (simulated && request is not null && !await db.PilotReceivingAccountFixtures.AnyAsync(
+                    x => x.ReceivingBankAccountRevisionId == request.ReceivingBankAccountRevisionId, ct))
+                    return Result<ManualVerificationOutcome>.Failure("The simulated payment requires a registered pilot fixture.");
                 if (request is null || request.Status == ManualTransferStatus.Verified ||
                     await db.BankReceiptClaims.AnyAsync(x => x.ManualPaymentRequestId == requestId, ct))
                     return Result<ManualVerificationOutcome>.Failure("This payment request has already been verified or is unavailable.");
@@ -74,13 +91,15 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
 
                 var tournament = await db.Tournaments.SingleAsync(x => x.Id == request.TournamentId, ct);
                 var recipient = await db.Players.Where(x => x.Id == request.PlayerId).Select(x => x.UserId).SingleAsync(ct);
+                if (approve && recipient == actor) return Result<ManualVerificationOutcome>.Failure("You cannot verify your own bank credit.");
                 var ordinary = await FindOrdinaryHoldAsync(request, ct);
                 var seat = await FindLeagueSeatAsync(request, tier, ct);
+                var transferTopUp = await db.PaidLeagueTransferTerms.AsNoTracking().AnyAsync(x => x.TopUpRequestId == request.Id, ct);
                 string? reconciliation = null;
                 if (approve)
                 {
                     if (!await HasOriginalReceivingAccountAsync(request, ct) ||
-                        !hasSubmission && (tier is null ? ordinary is null : seat is null))
+                        !hasSubmission && !transferTopUp && (tier is null ? ordinary is null : seat is null))
                         return Result<ManualVerificationOutcome>.Failure("The original receiving account or player reservation cannot be verified.");
 
                     var hasLiveHold = ManualPaymentExpiry.Deadline(request) > now &&
@@ -89,6 +108,8 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
                             : seat is { ReleasedAtUtc: null } && seat.ExpiresAtUtc > now && seat.ReservedAtUtc <= now);
                     if (credit!.PostedAt < request.IssuedAtUtc)
                         reconciliation = "The bank credit was posted before this payment request was issued.";
+                    else if (transferTopUp)
+                        reconciliation = "This top-up is reserved for the approved paid tier transfer.";
                     else if (hasLiveHold)
                         reconciliation = await CheckReservedFulfilmentAsync(request, tournament, tier, seat, credit.Amount, currency!, now, ct);
                     else
@@ -120,6 +141,7 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
                     db.BankReceiptClaims.Add(new BankReceiptClaim
                     {
                         ReceivingBankAccountId = request.ReceivingBankAccountId, ManualPaymentRequestId = request.Id,
+                        SettlementProvenance = simulated ? SettlementProvenance.PilotSimulated : SettlementProvenance.IndependentlyVerifiedBank,
                         PaymentId = payment.Id, NormalizedBankTransactionId = reference!, CreditedAmount = credit.Amount,
                         Currency = currency!, BankPostedAt = credit.PostedAt, VerifiedByAdminId = actor, VerifiedAtUtc = now
                     });
@@ -140,7 +162,7 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
                 if (decision != ManualPaymentDecisionKind.RequestInformation)
                 {
                     if (ordinary is { ReleasedAtUtc: null } && ordinary.HeldAtUtc <= now) ordinary.ReleasedAtUtc = now;
-                    if (seat is not null && tier is not null)
+                    if (!transferTopUp && seat is not null && tier is not null)
                         await ManualPaymentExpiry.ReleaseLeagueSeatAsync(db, seat, tier, now, ct);
                 }
 
@@ -175,8 +197,10 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
         tier is null ? Task.FromResult<LeagueSeatReservation?>(null) :
             db.LeagueSeatReservations.SingleOrDefaultAsync(x => x.Id == request.LeagueSeatReservationId &&
                 x.PlayerId == request.PlayerId && x.LeagueTierId == tier.Id && x.LeagueSeasonId == tier.LeagueSeasonId &&
-                x.TransferLegId == null && x.QualificationCandidateId == null &&
-                (x.AdmissionSource == LeagueAdmissionSource.DirectSelection || x.AdmissionSource == LeagueAdmissionSource.OpenRegistration), token);
+                x.TransferLegId == null &&
+                (x.AdmissionSource == LeagueAdmissionSource.DirectSelection || x.AdmissionSource == LeagueAdmissionSource.OpenRegistration ||
+                    x.AdmissionSource == LeagueAdmissionSource.Qualification && db.TournamentInvitations.Any(i =>
+                        i.LeagueSeatReservationId == x.Id && i.State == LeagueInvitationState.Accepted)), token);
 
     private async Task<string?> CheckReservedFulfilmentAsync(ManualPaymentRequest request, Tournament tournament, LeagueTier? tier,
         LeagueSeatReservation? seat, decimal amount, string currency, DateTimeOffset now, CancellationToken token)
@@ -216,7 +240,7 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
             Action = "ManualPaymentDecision", EntityName = nameof(ManualPaymentRequest), EntityId = request.Id.ToString(), UserId = actor,
             Changes = JsonSerializer.Serialize(new
             {
-                request.TournamentId, Decision = decision.ToString(), Settlement = request.Status.ToString(),
+                request.TournamentId, Intent = request.SettlementIntent.ToString(), Decision = decision.ToString(), Settlement = request.Status.ToString(),
                 Fulfilment = request.FulfilmentStatus.ToString(), ReconciliationReason = reconciliation
             })
         };
@@ -231,6 +255,11 @@ public sealed partial class ManualVerificationService(IApplicationDbContext db, 
                 ("Transfer information requested", $"Open your bank transfer request for {tournament} to see what needs clarification."),
             _ => ("Transfer submission rejected", $"Open your bank transfer request for {tournament} to review its status.")
         };
+        if (request.SettlementIntent == SettlementIntent.PilotSimulation)
+        {
+            title = "Pilot settlement recorded";
+            message = $"A simulated settlement for {tournament} was recorded. No funds moved.";
+        }
         db.Notifications.Add(new Notification { UserId = recipient, Title = title, Message = message });
         db.LeagueNotificationOutbox.Add(new LeagueNotificationOutbox
         {

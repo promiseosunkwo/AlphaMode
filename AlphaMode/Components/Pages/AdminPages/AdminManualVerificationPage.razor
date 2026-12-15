@@ -116,7 +116,7 @@
         }
         @if (selected.Credit is { } credit)
         {
-            <h3>Verified bank credit</h3>
+            <h3>@SettlementLabels.Text(credit.Provenance)</h3>
             <p>@credit.TransactionId · @credit.Currency @credit.Amount.ToString("N2")</p>
             <p>Posted @Utc(credit.PostedAt) · Verified @Utc(credit.VerifiedAt)</p>
         }
@@ -134,6 +134,10 @@
                     <li>@evidence.Name · @evidence.Bank · Transfer @Utc(evidence.TransferTime) · Submitted @Utc(evidence.SubmittedAt)</li>
                 }
             </ul>
+        }
+        @if (selected.Request.Intent == SettlementIntent.PilotSimulation)
+        {
+            <p>Simulated — no funds moved. <a href="/admin/development-test-lab">Review synthetic evidence in the Test Lab</a>. Request ID @selected.Request.Id.</p>
         }
         <h3>Decision history</h3>
         @if (selected.Decisions.Count == 0)
@@ -155,8 +159,9 @@
             </ul>
         }
 
-        @if (selected.Request.Status is ManualTransferStatus.AwaitingTransfer or ManualTransferStatus.Submitted or
-            ManualTransferStatus.NeedsInformation or ManualTransferStatus.Expired or ManualTransferStatus.Rejected)
+        @if (selected.Request.Intent == SettlementIntent.ExternalBank &&
+            selected.Request.Status is (ManualTransferStatus.AwaitingTransfer or ManualTransferStatus.Submitted or
+            ManualTransferStatus.NeedsInformation or ManualTransferStatus.Expired or ManualTransferStatus.Rejected))
         {
             <form class="verification-fields decision-fields" @onsubmit="DecideAsync" @onsubmit:preventDefault>
                 <label>

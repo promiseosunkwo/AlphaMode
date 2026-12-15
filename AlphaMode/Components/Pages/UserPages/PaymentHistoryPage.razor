@@ -102,6 +102,10 @@ else
                             </span>
                             @if (payment.ManualFinancial is { } financial)
                             {
+                                @if (financial.Provenance is { } provenance)
+                                {
+                                    <p>@AlphaMode.Application.Payments.SettlementLabels.Text(provenance)</p>
+                                }
                                 @if (financial.RefundedAmount > 0)
                                 {
                                     <small>Refunded @financial.Currency @financial.RefundedAmount.ToString("N2")</small>
@@ -114,6 +118,10 @@ else
                                 {
                                     <small>Current registration · @registration</small>
                                 }
+                            }
+                            else if (payment.Status == PaymentStatus.Completed && payment.Method == PaymentMethod.BankTransfer)
+                            {
+                                <p>@AlphaMode.Application.Payments.SettlementLabels.Text(SettlementProvenance.HistoricalUnresolved)</p>
                             }
                         </td>
 

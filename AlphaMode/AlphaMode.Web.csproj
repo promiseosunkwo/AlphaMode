@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AlphaMode.Application.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\AlphaMode.Application\AlphaMode.Application.csproj" />
     <ProjectReference Include="..\AlphaMode.Domain\AlphaMode.Domain.csproj" />
     <ProjectReference Include="..\AlphaMode.Infastructure\AlphaMode.Infastructure.csproj" />

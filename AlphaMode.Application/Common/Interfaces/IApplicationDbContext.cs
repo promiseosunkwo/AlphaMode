@@ -46,12 +46,15 @@ public interface IApplicationDbContext
     DbSet<ReceivingBankAccount> ReceivingBankAccounts { get; }
     DbSet<ReceivingBankAccountRevision> ReceivingBankAccountRevisions { get; }
     DbSet<ReceivingBankAccountVerification> ReceivingBankAccountVerifications { get; }
+    DbSet<PaymentOperatingEntity> PaymentOperatingEntities { get; }
+    DbSet<ReceivingAccountOwnershipVerification> ReceivingAccountOwnershipVerifications { get; }
     DbSet<TournamentManualPaymentSettings> TournamentManualPaymentSettings { get; }
     DbSet<TournamentEntryHold> TournamentEntryHolds { get; }
     DbSet<ManualPaymentRequest> ManualPaymentRequests { get; }
     DbSet<ManualTransferSubmission> ManualTransferSubmissions { get; }
     DbSet<ManualPaymentDecision> ManualPaymentDecisions { get; }
     DbSet<BankReceiptClaim> BankReceiptClaims { get; }
+    DbSet<PilotReceivingAccountFixture> PilotReceivingAccountFixtures { get; }
     DbSet<ManualPaymentReconciliationCase> ManualPaymentReconciliationCases { get; }
     DbSet<ManualPaymentReconciliationEvent> ManualPaymentReconciliationEvents { get; }
 
@@ -61,9 +64,15 @@ public interface IApplicationDbContext
     DbSet<QualificationRule> QualificationRules { get; }
     DbSet<LeagueQualificationRun> LeagueQualificationRuns { get; }
     DbSet<LeagueQualificationCandidate> LeagueQualificationCandidates { get; }
+    DbSet<LeagueQualificationDispute> LeagueQualificationDisputes { get; }
+    DbSet<LeagueQualificationDisputePlayer> LeagueQualificationDisputePlayers { get; }
+    DbSet<LeagueQualificationPlayoffRound> LeagueQualificationPlayoffRounds { get; }
+    DbSet<LeagueQualificationPlayoffEntrant> LeagueQualificationPlayoffEntrants { get; }
     DbSet<LeagueTransferRequest> LeagueTransferRequests { get; }
     DbSet<LeagueTransferLeg> LeagueTransferLegs { get; }
     DbSet<LeagueSeatReservation> LeagueSeatReservations { get; }
+    DbSet<PaidLeagueTransferTerms> PaidLeagueTransferTerms { get; }
+    DbSet<LeagueQualificationVacancyRecovery> LeagueQualificationVacancyRecoveries { get; }
     DbSet<TournamentInvitation> TournamentInvitations { get; }
     DbSet<MembershipTransferHistory> MembershipTransferHistory { get; }
     DbSet<LeagueUnderfilledApproval> LeagueUnderfilledApprovals { get; }

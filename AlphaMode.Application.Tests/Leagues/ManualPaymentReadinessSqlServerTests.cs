@@ -84,7 +84,7 @@ public sealed partial class LeagueSchemaSqlServerTests
             Assert.Equal(ManualTransferStatus.Verified, view.Status);
             Assert.Null(view.RegistrationStatus);
             Assert.Empty(view.AccountNumber);
-            Assert.Equal(new PlayerManualFinancialStatus(label, "NGN", 25m, returned, remaining), view.Financial);
+            Assert.Equal(new PlayerManualFinancialStatus(label, "NGN", 25m, returned, remaining, SettlementProvenance.IndependentlyVerifiedBank), view.Financial);
             var payment = Assert.Single((await new PaymentService(db, new TestActor(first.UserId))
                 .GetPlayerPaymentPageAsync(first.UserId, 1, 10)).Value!.Items);
             Assert.Equal(view.Financial, payment.ManualFinancial);

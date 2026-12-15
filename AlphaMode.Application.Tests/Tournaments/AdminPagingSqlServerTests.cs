@@ -74,7 +74,8 @@ public sealed partial class AdminRoutesHttpTests
     }
 
     internal static async Task VerifyPagingBrowserAsync(ApplicationDbContext db, string connection, string browser,
-        Guid? directAdmissionTournament = null, Func<string, Task>? prepareCheckoutPlayer = null, bool verifyManualPayment = false, bool verifyReconciliation = false, Guid? leagueSeason = null, Guid? leagueRecoverySeason = null)
+        Guid? directAdmissionTournament = null, Func<string, Task>? prepareCheckoutPlayer = null, bool verifyManualPayment = false, bool verifyReconciliation = false, Guid? leagueSeason = null, Guid? leagueRecoverySeason = null, string? qualificationPath = null, bool verifyPaidTransfer = false,
+        Guid[]? seasonCompletionCases = null)
     {
         db.Roles.AddRange(new IdentityRole("Admin") { NormalizedName = "ADMIN" },
             new IdentityRole("Player") { NormalizedName = "PLAYER" });
@@ -117,9 +118,10 @@ public sealed partial class AdminRoutesHttpTests
                 await AssertDeniedAsync(playerClient, "/admin/payments/reconciliation", "/Account/AccessDenied");
             }
             await VerifyInteractiveDashboardAsync(browser, appDirectory, address, player, admin, [],
-                verifyPaging: !directAdmissionTournament.HasValue && prepareCheckoutPlayer is null && !verifyManualPayment && !verifyReconciliation && leagueSeason is null && leagueRecoverySeason is null,
-                directAdmissionTournament: directAdmissionTournament, verifyManualCheckout: prepareCheckoutPlayer is not null && !verifyReconciliation,
-                verifyManualPayment: verifyManualPayment, verifyReconciliation: verifyReconciliation, leagueSeason: leagueSeason, leagueRecoverySeason: leagueRecoverySeason);
+                verifyPaging: !directAdmissionTournament.HasValue && prepareCheckoutPlayer is null && !verifyManualPayment && !verifyReconciliation && leagueSeason is null && leagueRecoverySeason is null && qualificationPath is null && seasonCompletionCases is null,
+                directAdmissionTournament: directAdmissionTournament, verifyManualCheckout: prepareCheckoutPlayer is not null && !verifyReconciliation && !verifyPaidTransfer,
+                verifyManualPayment: verifyManualPayment, verifyReconciliation: verifyReconciliation, leagueSeason: leagueSeason, leagueRecoverySeason: leagueRecoverySeason, qualificationPath: qualificationPath, verifyPaidTransfer: verifyPaidTransfer,
+                seasonCompletionCases: seasonCompletionCases);
         }
         finally
         {

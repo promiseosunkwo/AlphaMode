@@ -1,0 +1,45 @@
+.lab-section {
+    margin-block: 1rem;
+    padding: 1rem;
+}
+
+.lab-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem 1rem;
+}
+
+.lab-controls label {
+    display: grid;
+    gap: .35rem;
+    min-width: 0;
+}
+
+.lab-controls :is(select, input) {
+    max-width: 100%;
+}
+
+.lab-confirm {
+    display: block;
+    margin-block: 1rem;
+}
+
+.lab-table {
+    overflow-x: auto;
+}
+
+.lab-table table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.lab-table :is(th, td) {
+    padding: .5rem;
+    text-align: left;
+}
+
+.lab-section :focus-visible,
+.lab-controls :focus-visible {
+    outline: 2px solid #4338ca;
+    outline-offset: 3px;
+}

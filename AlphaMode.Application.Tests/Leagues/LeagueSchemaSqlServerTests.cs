@@ -196,7 +196,7 @@ public sealed partial class LeagueSchemaSqlServerTests
         db.ChangeTracker.Clear();
     }
 
-    private static async Task WithDatabaseAsync(Func<ApplicationDbContext, DbContextOptions<ApplicationDbContext>, Task> run)
+    private static async Task WithDatabaseAsync(Func<ApplicationDbContext, DbContextOptions<ApplicationDbContext>, Task> run, bool useMigrations = false)
     {
         var server = Environment.GetEnvironmentVariable(ServerVariable);
         Assert.True(server is not null && server.StartsWith(@".\", StringComparison.Ordinal),
@@ -214,8 +214,18 @@ public sealed partial class LeagueSchemaSqlServerTests
         var created = false;
         try
         {
-            created = await db.Database.EnsureCreatedAsync();
-            Assert.True(created);
+            if (useMigrations)
+            {
+                created = true;
+                await db.Database.MigrateAsync();
+                Assert.Equal(db.Database.GetMigrations(), await db.Database.GetAppliedMigrationsAsync());
+                Assert.False(db.Database.HasPendingModelChanges());
+            }
+            else
+            {
+                created = await db.Database.EnsureCreatedAsync();
+                Assert.True(created);
+            }
             await run(db, options);
         }
         finally

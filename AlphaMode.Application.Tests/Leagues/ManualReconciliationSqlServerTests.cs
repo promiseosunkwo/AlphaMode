@@ -58,7 +58,7 @@ public sealed partial class LeagueSchemaSqlServerTests
         Assert.Equal(15m, updated.Remaining);
         Assert.Equal(10m, updated.Refunded);
         Assert.Equal(ManualPaymentReconciliationState.PartiallyRefunded, updated.Credit.State);
-        Assert.Equal(new ReconciliationCurrencyTotals("NGN", 50m, 0m, 40m, 10m, 15m),
+        Assert.Equal(new ReconciliationCurrencyTotals("NGN", 50m, 0m, 40m, 10m, 15m, SettlementProvenance.IndependentlyVerifiedBank),
             (await admin.TotalsAsync()).Value!.Single(x => x.Currency == "NGN"));
         Assert.False((await admin.DecideAsync(claim.Id, ManualPaymentReconciliationAction.ResolveByRegistration,
             "Prior refund blocks registration", updated.Version)).Succeeded);
@@ -96,8 +96,8 @@ public sealed partial class LeagueSchemaSqlServerTests
 
         var totals = await admin.TotalsAsync();
         Assert.True(totals.Succeeded, totals.Error);
-        Assert.Equal(new ReconciliationCurrencyTotals("NGN", 50m, 25m, 0m, 25m, 0m), totals.Value!.Single(x => x.Currency == "NGN"));
-        Assert.Equal(new ReconciliationCurrencyTotals("USD", 25m, 0m, 25m, 0m, 0m), totals.Value!.Single(x => x.Currency == "USD"));
+        Assert.Equal(new ReconciliationCurrencyTotals("NGN", 50m, 25m, 0m, 25m, 0m, SettlementProvenance.IndependentlyVerifiedBank), totals.Value!.Single(x => x.Currency == "NGN"));
+        Assert.Equal(new ReconciliationCurrencyTotals("USD", 25m, 0m, 25m, 0m, 0m, SettlementProvenance.IndependentlyVerifiedBank), totals.Value!.Single(x => x.Currency == "USD"));
     });
 
     [LeagueSqlFact]
@@ -205,7 +205,7 @@ public sealed partial class LeagueSchemaSqlServerTests
         Assert.Equal(0m, details.Remaining);
         Assert.Equal(ManualPaymentReconciliationState.Refunded, details.Credit.State);
         Assert.Empty(await db.TournamentRegistrations.ToListAsync());
-    });
+    }, useMigrations: true);
 
     private sealed class ReconciliationBrowserFactAttribute : FactAttribute
     {
@@ -218,7 +218,7 @@ public sealed partial class LeagueSchemaSqlServerTests
     }
 
     private static ManualReconciliationService Reconciliation(ApplicationDbContext db, TestActor actor, TimeProvider clock) =>
-        new(db, new ManualPaymentAuthorization(actor), new SqlServerTournamentRegistrationLock(db),
+        new(db, new ManualPaymentAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants), new SqlServerTournamentRegistrationLock(db),
             new SqlServerLeagueTransaction(db), AdmissionRegistration(db, actor), clock);
 
     private static async Task<BankReceiptClaim> ReconciliationCreditAsync(ApplicationDbContext db, Player player, Guid tournament,

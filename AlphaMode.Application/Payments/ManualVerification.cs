@@ -9,12 +9,12 @@ public sealed record ManualVerificationFilter(string? Tournament = null, Guid? R
 
 public sealed record ManualVerificationRow(Guid Id, string Tournament, string GamerTag, string Bank, string AccountEnding,
     decimal Amount, string Currency, string Reference, DateTimeOffset IssuedAt, DateTimeOffset HoldDeadline,
-    ManualTransferStatus Status, ManualPaymentFulfilmentStatus Fulfilment);
+    ManualTransferStatus Status, ManualPaymentFulfilmentStatus Fulfilment, SettlementIntent Intent = SettlementIntent.ExternalBank);
 
 public sealed record VerificationAccount(Guid Id, string Label);
 public sealed record VerificationEvidence(string Name, string Bank, DateTimeOffset TransferTime, DateTimeOffset SubmittedAt);
 public sealed record VerificationDecision(ManualPaymentDecisionKind Kind, string Actor, string Reason, string? PlayerMessage, DateTimeOffset At);
-public sealed record VerifiedBankCredit(string TransactionId, decimal Amount, string Currency, DateTimeOffset PostedAt, DateTimeOffset VerifiedAt, Guid ReceiptId);
+public sealed record VerifiedBankCredit(string TransactionId, decimal Amount, string Currency, DateTimeOffset PostedAt, DateTimeOffset VerifiedAt, Guid ReceiptId, SettlementProvenance Provenance = SettlementProvenance.HistoricalUnresolved);
 public sealed record ManualVerificationDetail(ManualVerificationRow Request, IReadOnlyList<VerificationEvidence> Evidence,
     IReadOnlyList<VerificationDecision> Decisions, VerifiedBankCredit? Credit, string? ReconciliationReason);
 

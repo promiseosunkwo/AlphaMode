@@ -222,7 +222,7 @@ public sealed partial class LeagueSchemaSqlServerTests
     {
         var actor = new TestActor(user);
         return new(db, actor, new SqlServerTournamentRegistrationLock(db), new SqlServerLeagueTransaction(db),
-            AdmissionRegistration(db, actor), clock ?? TimeProvider.System);
+            AdmissionRegistration(db, actor), clock ?? TimeProvider.System, Qualification(db));
     }
 
     private static async Task<BankAccountSummary> ConfigureCheckoutAsync(ApplicationDbContext db, Guid[] tournaments)

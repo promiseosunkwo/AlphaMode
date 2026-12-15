@@ -18,7 +18,13 @@ public sealed class ManualPaymentReconciliationModelTests
         var reconciliation = model.FindEntityType(typeof(ManualPaymentReconciliationCase))!;
         var history = model.FindEntityType(typeof(ManualPaymentReconciliationEvent))!;
 
-        var receipt = Assert.Single(reconciliation.GetForeignKeys());
+        Assert.Equal(2, reconciliation.GetForeignKeys().Count());
+        var receipt = Assert.Single(reconciliation.GetForeignKeys().Where(x => x.PrincipalEntityType.ClrType == typeof(BankReceiptClaim)));
+        var transfer = Assert.Single(reconciliation.GetForeignKeys().Where(x => x.PrincipalEntityType.ClrType == typeof(PaidLeagueTransferTerms)));
+        Assert.False(transfer.IsRequired);
+        Assert.Equal(DeleteBehavior.Restrict, transfer.DeleteBehavior);
+        Assert.Contains(reconciliation.GetIndexes(), x => x.IsUnique &&
+            x.Properties.SingleOrDefault()?.Name == nameof(ManualPaymentReconciliationCase.PaidLeagueTransferTermsId));
         Assert.Equal(typeof(BankReceiptClaim), receipt.PrincipalEntityType.ClrType);
         Assert.True(receipt.IsRequired && receipt.IsUnique);
         Assert.Equal(DeleteBehavior.Restrict, receipt.DeleteBehavior);

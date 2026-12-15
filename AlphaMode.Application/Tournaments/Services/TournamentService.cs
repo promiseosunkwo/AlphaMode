@@ -409,6 +409,9 @@ public class TournamentService : ITournamentService
 
     private async Task<Result> UpdateInternalAsync(UpdateTournamentRequest request, CancellationToken cancellationToken)
     {
+        if (await _context.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == request.Id, cancellationToken))
+            return Result.Failure("Official playoff configuration is controlled by its qualification dispute.");
+
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == request.Id, cancellationToken);
 
 

@@ -18,7 +18,7 @@ public sealed partial class ManualReconciliationService
             query = query.Where(x => x.CaseState == state || x.CaseId == null && state == ManualPaymentReconciliationState.Open);
         var items = await AdminPaging.ReadAsync(query.OrderByDescending(x => x.VerifiedAt).ThenByDescending(x => x.ReceiptId)
             .Select(x => new ReconciliationRow(x.ReceiptId, x.RequestId, x.Reference, x.Tournament, x.Player,
-                x.Amount, x.Currency, x.VerifiedAt, x.CaseId, x.CaseState)), page, size, token);
+                x.Amount, x.Currency, x.VerifiedAt, x.CaseId, x.CaseState, x.Provenance)), page, size, token);
         return Result<PagedResult<ReconciliationRow>>.Success(items);
     }
 
@@ -37,7 +37,7 @@ public sealed partial class ManualReconciliationService
         var refunded = history.Sum(x => x.RefundAmount ?? 0m);
         return Result<ReconciliationDetail>.Success(new(
             new(row.ReceiptId, row.RequestId, row.Reference, row.Tournament, row.Player, row.Amount, row.Currency,
-                row.VerifiedAt, row.CaseId, row.CaseState),
+                row.VerifiedAt, row.CaseId, row.CaseState, row.Provenance),
             row.OriginalReason ?? await OriginalReasonAsync(row.RequestId, token), row.BankCreditReference,
             row.BankPostedAt, row.Bank, row.AccountEnding, refunded,
             row.CaseState == ManualPaymentReconciliationState.ResolvedByRegistration ? 0m : row.Amount - refunded, row.Version, history));
@@ -55,19 +55,21 @@ public sealed partial class ManualReconciliationService
                      join request in db.ManualPaymentRequests.AsNoTracking() on claim.ManualPaymentRequestId equals request.Id
                      join item in db.ManualPaymentReconciliationCases.AsNoTracking() on claim.Id equals item.BankReceiptClaimId into cases
                      from item in cases.DefaultIfEmpty()
+                     join terms in db.PaidLeagueTransferTerms on item.PaidLeagueTransferTermsId equals terms.Id into transferTerms
+                     from terms in transferTerms.DefaultIfEmpty()
                      join refund in refunds on item.Id equals refund.CaseId into refundTotals
                      from refund in refundTotals.DefaultIfEmpty()
                      where request.Status == ManualTransferStatus.Verified
-                     group new { claim, request, item, Returned = refund.Amount ?? 0m } by claim.Currency into currency
-                     orderby currency.Key
-                     select new ReconciliationCurrencyTotals(currency.Key,
+                     group new { claim, request, item, terms, Returned = refund.Amount ?? 0m } by new { claim.Currency, claim.SettlementProvenance } into currency
+                     orderby currency.Key.Currency, currency.Key.SettlementProvenance
+                     select new ReconciliationCurrencyTotals(currency.Key.Currency,
                          currency.Sum(x => x.claim.CreditedAmount),
-                         currency.Sum(x => x.request.FulfilmentStatus == ManualPaymentFulfilmentStatus.Registered ? x.claim.CreditedAmount : 0m),
+                         currency.Sum(x => x.request.FulfilmentStatus == ManualPaymentFulfilmentStatus.Registered ? x.claim.CreditedAmount - (x.terms == null ? 0m : x.terms.RefundObligation) : 0m),
                          currency.Sum(x => x.request.FulfilmentStatus == ManualPaymentFulfilmentStatus.ReconciliationRequired
                              ? x.claim.CreditedAmount - x.Returned : 0m),
                          currency.Sum(x => x.Returned),
                          currency.Sum(x => x.item != null && (x.item.State == ManualPaymentReconciliationState.RefundRequired ||
-                             x.item.State == ManualPaymentReconciliationState.PartiallyRefunded) ? x.claim.CreditedAmount - x.Returned : 0m));
+                             x.item.State == ManualPaymentReconciliationState.PartiallyRefunded) ? (x.terms == null ? x.claim.CreditedAmount : x.terms.RefundObligation) - x.Returned : 0m), currency.Key.SettlementProvenance);
         return Result<IReadOnlyList<ReconciliationCurrencyTotals>>.Success(await totals.ToListAsync(token));
     }
 
@@ -78,12 +80,14 @@ public sealed partial class ManualReconciliationService
         join player in db.Players.AsNoTracking() on request.PlayerId equals player.Id
         join item in db.ManualPaymentReconciliationCases.AsNoTracking() on claim.Id equals item.BankReceiptClaimId into cases
         from item in cases.DefaultIfEmpty()
+        join terms in db.PaidLeagueTransferTerms on item.PaidLeagueTransferTermsId equals terms.Id into transferTerms
+        from terms in transferTerms.DefaultIfEmpty()
         where request.Status == ManualTransferStatus.Verified &&
             (request.FulfilmentStatus == ManualPaymentFulfilmentStatus.ReconciliationRequired || item != null)
         select new ReconciliationQuery
         {
-            ReceiptId = claim.Id, RequestId = request.Id, Reference = request.Reference, Tournament = tournament.Name,
-            Player = player.GamerTag, Amount = claim.CreditedAmount, Currency = claim.Currency, VerifiedAt = claim.VerifiedAtUtc,
+            ReceiptId = claim.Id, Provenance = claim.SettlementProvenance, RequestId = request.Id, Reference = request.Reference, Tournament = tournament.Name,
+            Player = player.GamerTag, Amount = terms == null ? claim.CreditedAmount : terms.RefundObligation, Currency = claim.Currency, VerifiedAt = claim.VerifiedAtUtc,
             CaseId = item == null ? null : item.Id, CaseState = item == null ? null : item.State,
             OriginalReason = item == null ? null : item.OriginalReason, Version = item == null ? null : item.Version,
             BankCreditReference = claim.NormalizedBankTransactionId, BankPostedAt = claim.BankPostedAt, Bank = request.BankName,
@@ -108,6 +112,7 @@ public sealed partial class ManualReconciliationService
 
     private sealed class ReconciliationQuery
     {
+        public SettlementProvenance Provenance { get; init; }
         public Guid ReceiptId { get; init; }
         public Guid RequestId { get; init; }
         public string Reference { get; init; } = "";

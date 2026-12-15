@@ -230,7 +230,7 @@ public sealed partial class LeagueSchemaSqlServerTests
         });
 
     private static LeagueDirectAdmissionService CreateAdmission(ApplicationDbContext db, TestActor actor) =>
-        new(db, new LeagueAuthorization(actor), new SqlServerLeagueTransaction(db), AdmissionRegistration(db, actor), TimeProvider.System);
+        new(db, new LeagueAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants), new SqlServerLeagueTransaction(db), AdmissionRegistration(db, actor), TimeProvider.System);
 
     private static TournamentPlayerRegistrationService AdmissionRegistration(ApplicationDbContext db, TestActor actor)
     {

@@ -24,6 +24,7 @@
     <PortalSkeleton Label="Loading bank accounts" />
 }
 
+<a class="adm-button" href="/admin/bank-accounts/ownership">Operating entity verification</a>
 <section class="adm-panel" aria-label="Receiving bank accounts">
     <button type="button" class="adm-button primary" disabled="@busy" @onclick="Add">Add account</button>
     @if (accounts.Count == 0 && !loading && error is null)

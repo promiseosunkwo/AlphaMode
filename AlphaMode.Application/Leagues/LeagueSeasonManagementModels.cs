@@ -13,4 +13,5 @@ public sealed record LeagueTierRoster(Guid TierId, Guid TournamentId, string Tou
     LeagueAdmissionMode Mode, int DirectPlaces, int QualificationPlaces, DateTimeOffset ScheduledLock,
     DateTimeOffset? LockedAt, int Revision, int? ReconciledRevision, bool Approved, bool HasFixtures,
     IReadOnlyList<LeagueRosterMember> Members, IReadOnlyList<LeagueRosterHold> Holds, IReadOnlyList<string> Blockers, int EligibleCount);
-public sealed record LeagueSeasonDetails(LeagueSeasonListItem Season, IReadOnlyList<LeagueTierRoster> Tiers);
+public sealed record LeagueSeasonDetails(LeagueSeasonListItem Season, IReadOnlyList<LeagueTierRoster> Tiers,
+    string? CompletionBlock = null, bool CanComplete = false);

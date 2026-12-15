@@ -1,0 +1,150 @@
+@page "/admin/league-transfers"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Payments
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>Paid league transfers | AlphaMode</PageTitle>
+<AdminPageHeader Title="Paid league transfers" Description="Approve financial terms for Tier 2 to Tier 1 transfers." />
+@if (error is not null) { <p role="alert">@error</p> }
+@if (notice is not null) { <p role="status">@notice</p> }
+@if (loading) { <PortalSkeleton Label="Loading transfers" /> }
+else if (items.Count == 0) { <p>No transfers requested.</p> }
+@foreach (var item in items)
+{
+    <article class="adm-panel" @key="item.InvitationId">
+        <h2>@item.Player</h2>
+        <p>@item.Source → @item.Destination</p>
+        <p>Offer deadline <time datetime="@item.Deadline.ToString("O")">@item.Deadline.ToLocalTime().ToString("g")</time></p>
+        <p>Source account revision @item.SourceAccountRevision</p>
+        @if (item.TermsId.HasValue)
+        {
+            @if (item.Provenance is { } provenance) { <p>@SettlementLabels.Text(provenance)</p> }
+            <p>Revision @item.Revision. Original credit NGN @item.Credit.ToString("N2"). Destination fee NGN @item.Fee.ToString("N2").</p>
+            <p>Credit allocation NGN @item.Allocation.ToString("N2"). Top-up NGN @item.TopUp.ToString("N2"). Refund obligation NGN @item.Refund.ToString("N2").</p>
+            <p>Operating entity @item.OperatingEntity. Destination account revision @item.DestinationAccountRevision.</p>
+        }
+        @if (item.Completed)
+        {
+            <p>Transfer committed. Outstanding refund NGN @((item.Refund - item.Refunded).ToString("N2")).</p>
+            @if (item.Refund > 0) { <a href="/admin/payments/reconciliation">Open payment reconciliation</a> }
+        }
+        else if (item.Deadline > DateTimeOffset.UtcNow && item.TopUpRequest is null)
+        {
+            @if (selected == item.InvitationId)
+            {
+                                @if (preview is { } proposed)
+                {
+                    <p>Verified receipt @proposed.OriginalReceiptId. Original account revision @proposed.OriginalAccountRevisionId.</p>
+                    <p>Operating entity @proposed.OperatingEntityId. Destination account revision @proposed.DestinationAccountRevisionId.</p>
+                    <p>Original credit NGN @proposed.OriginalCredit.ToString("N2"). Tier 1 fee NGN @proposed.DestinationFee.ToString("N2").</p>
+                    <p>Allocate NGN @proposed.CreditAllocation.ToString("N2"). Top-up NGN @proposed.TopUp.ToString("N2"). Refund NGN @proposed.RefundObligation.ToString("N2").</p>
+                }
+                <label>Approval reason <input maxlength="500" @bind="reason" @bind:event="oninput" /></label>
+                <button type="button" class="adm-button primary" disabled="@(busy || preview is null || string.IsNullOrWhiteSpace(reason))"
+                    @onclick="() => ApproveAsync(item)">Approve exact terms</button>
+            }
+            else
+            {
+                <button type="button" class="adm-button" disabled="@busy" @onclick="() => PreviewAsync(item.InvitationId)">Review approval</button>
+            }
+        }
+        else if (item.TopUpRequest is { } topUp)
+        {
+            <p>Top-up issued. Verify any bank credit independently.</p>
+            <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => ReviewTopUpAsync(topUp)">Check top-up entitlement</button>
+        }
+    </article>
+}
+
+@code {
+    private IReadOnlyList<PaidTierTransferView> items = [];
+    private Guid? selected;
+    private string reason = "";
+    private string? error, notice;
+    private bool loading = true, busy;
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        await RefreshAsync();
+        StateHasChanged();
+    }
+
+    private PaidTransferPreview? preview;
+
+    private async Task PreviewAsync(Guid invitation)
+    {
+        selected = invitation;
+        reason = "";
+        preview = null;
+        error = null;
+        busy = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().PreviewPaidTransferAsync(invitation,
+                services.GetRequiredService<IManualPaymentAuthorization>());
+            preview = result.Value;
+            if (!result.Succeeded) error = result.Error;
+        }
+        catch (Exception) { error = "The financial preview could not be loaded."; }
+        finally { busy = false; }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().GetPaidTransfersAsync(
+                services.GetRequiredService<IQualificationAdministrator>(), services.GetRequiredService<IManualPaymentAuthorization>(), true);
+            items = result.Value ?? [];
+            if (!result.Succeeded) error = result.Error;
+        }
+        catch (Exception) { error = "Transfers could not be loaded."; }
+        finally { loading = false; }
+    }
+
+    private async Task ReviewTopUpAsync(Guid request)
+    {
+        if (busy) return;
+        busy = true;
+        notice = error = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().ReviewTopUpEntitlementAsync(request,
+                services.GetRequiredService<IManualPaymentAuthorization>());
+            if (result.Succeeded) notice = "The approved top-up entitlement is current.";
+            else error = "Top-up review required. " + result.Error;
+        }
+        catch (Exception) { error = "The top-up could not be reviewed."; }
+        finally { busy = false; }
+    }
+
+    private async Task ApproveAsync(PaidTierTransferView item)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().ApprovePaidTransferAsync(
+                item.InvitationId, item.Revision, reason, services.GetRequiredService<IManualPaymentAuthorization>(), preview);
+            if (!result.Succeeded) error = result.Error;
+            else { selected = null; notice = "Transfer terms approved."; await RefreshAsync(); }
+        }
+        catch (Exception) { error = "Approval could not be saved."; }
+        finally { busy = false; }
+    }
+}

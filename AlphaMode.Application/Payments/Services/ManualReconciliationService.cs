@@ -19,6 +19,21 @@ public sealed partial class ManualReconciliationService(IApplicationDbContext db
     public async Task<Result> DecideAsync(Guid receiptId, ManualPaymentReconciliationAction action, string? reason,
         byte[]? version = null, RecordedBankRefund? refund = null, CancellationToken token = default)
     {
+        return await DecideCoreAsync(receiptId, action, reason, version, refund, false, token);
+    }
+
+    internal Task<Result> RecordPilotRefundAsync(Guid receiptId, byte[] version, RecordedBankRefund refund, CancellationToken token) =>
+        DecideCoreAsync(receiptId, ManualPaymentReconciliationAction.RecordRefund, "Independent pilot refund verification",
+            version, refund, true, token);
+
+    internal Task<Result> UpdatePilotCaseAsync(Guid receiptId, ManualPaymentReconciliationAction action,
+        byte[]? version, CancellationToken token) => action is ManualPaymentReconciliationAction.OpenCase or ManualPaymentReconciliationAction.MarkRefundRequired
+            ? DecideCoreAsync(receiptId, action, "Pilot-only reconciliation", version, null, true, token)
+            : Task.FromResult(Result.Failure("Unsupported pilot case action."));
+
+    private async Task<Result> DecideCoreAsync(Guid receiptId, ManualPaymentReconciliationAction action, string? reason,
+        byte[]? version, RecordedBankRefund? refund, bool simulated, CancellationToken token)
+    {
         var actor = await AuthorizedActorAsync();
         if (actor is null) return Result.Failure("Access denied.");
         reason = reason?.Trim();
@@ -43,6 +58,9 @@ public sealed partial class ManualReconciliationService(IApplicationDbContext db
             fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(number)));
         }
         var recordingRefund = action == ManualPaymentReconciliationAction.RecordRefund;
+        if (recordingRefund && ((reference?.StartsWith("SIM:", StringComparison.Ordinal) == true) != simulated ||
+            (institution == "000000") != simulated))
+            return Result.Failure("The refund reference does not match this evidence workflow.");
         var inputError = "Independently verify the external debit and enter its bank code, account fingerprint, reference, amount, currency and UTC posting time.";
         if (recordingRefund && (refund is not { IndependentlyConfirmed: true } ||
             reference is null || reference.Length is < 1 or > 150 || reference.Any(char.IsControl) ||
@@ -64,14 +82,33 @@ public sealed partial class ManualReconciliationService(IApplicationDbContext db
             {
                 var now = clock.GetUtcNow();
                 var claim = await db.BankReceiptClaims.SingleAsync(x => x.Id == receiptId, ct);
+                if ((claim.SettlementProvenance == SettlementProvenance.PilotSimulated) != simulated)
+                    return Result<bool>.Failure("Use the reconciliation workflow for this settlement provenance.");
                 var request = await db.ManualPaymentRequests.SingleAsync(x => x.Id == claim.ManualPaymentRequestId, ct);
+                if (recordingRefund && await db.Players.AnyAsync(x => x.Id == request.PlayerId && x.UserId == actor, ct))
+                    return Result<bool>.Failure("You cannot record your own refund.");
                 var entry = await db.ManualPaymentReconciliationCases.SingleOrDefaultAsync(x => x.BankReceiptClaimId == receiptId, ct);
+                var transferRefund = entry?.PaidLeagueTransferTermsId is { } termsId
+                    ? await db.PaidLeagueTransferTerms.SingleOrDefaultAsync(x => x.Id == termsId &&
+                        x.CommittedAtUtc != null && x.OriginalReceiptId == receiptId && x.RefundObligation > 0, ct)
+                    : null;
+                var topUpOffer = await (from terms in db.PaidLeagueTransferTerms
+                    join offer in db.TournamentInvitations on terms.InvitationId equals offer.Id
+                    where terms.TopUpRequestId == request.Id
+                    select offer).SingleOrDefaultAsync(ct);
+                if (topUpOffer is not null && (action == ManualPaymentReconciliationAction.ResolveByRegistration ||
+                    topUpOffer.State == LeagueInvitationState.Pending && topUpOffer.DeadlineAtUtc > now))
+                    return Result<bool>.Failure("A transfer top-up cannot independently register a player or be reconciled while its offer is pending.");
+                if (entry?.PaidLeagueTransferTermsId != null && (transferRefund is null ||
+                    action != ManualPaymentReconciliationAction.RecordRefund))
+                    return Result<bool>.Failure("This transfer obligation supports only recording a verified refund.");
                 if (request.Status != ManualTransferStatus.Verified || request.TournamentId != target.Value ||
-                    request.FulfilmentStatus != ManualPaymentFulfilmentStatus.ReconciliationRequired || request.TournamentRegistrationId is not null)
+                    (transferRefund is null && (request.FulfilmentStatus != ManualPaymentFulfilmentStatus.ReconciliationRequired || request.TournamentRegistrationId is not null)) ||
+                    (transferRefund is not null && (request.FulfilmentStatus != ManualPaymentFulfilmentStatus.Registered || request.TournamentRegistrationId is null)))
                     return Result<bool>.Failure("The verified credit is no longer awaiting reconciliation.");
                 var payment = await db.Payments.SingleAsync(x => x.Id == claim.PaymentId, ct);
                 if (payment.Status != PaymentStatus.Completed || payment.Method != PaymentMethod.BankTransfer ||
-                    payment.TournamentRegistrationId is not null || payment.PlayerId != request.PlayerId || payment.TournamentId != request.TournamentId ||
+                    payment.TournamentRegistrationId != (transferRefund is null ? null : request.TournamentRegistrationId) || payment.PlayerId != request.PlayerId || payment.TournamentId != request.TournamentId ||
                     payment.Amount != claim.CreditedAmount || payment.Currency != claim.Currency)
                     return Result<bool>.Failure("The linked payment does not match the verified credit.");
 
@@ -85,7 +122,7 @@ public sealed partial class ManualReconciliationService(IApplicationDbContext db
                 var refunded = entry is null ? 0m : await db.ManualPaymentReconciliationEvents
                     .Where(e => e.ReconciliationCaseId == entry.Id && e.Action == ManualPaymentReconciliationAction.RecordRefund)
                     .SumAsync(e => e.RefundAmount, ct) ?? 0m;
-                var remaining = claim.CreditedAmount - refunded;
+                var remaining = (transferRefund?.RefundObligation ?? claim.CreditedAmount) - refunded;
                 ManualPaymentReconciliationState state;
                 var tournament = await db.Tournaments.SingleAsync(x => x.Id == request.TournamentId, ct);
 
@@ -112,7 +149,7 @@ public sealed partial class ManualReconciliationService(IApplicationDbContext db
                             return Result<bool>.Failure("That refund reference is already recorded for this debit account.");
                         remaining -= refund.Amount;
                         state = remaining == 0m ? ManualPaymentReconciliationState.Refunded : ManualPaymentReconciliationState.PartiallyRefunded;
-                        if (remaining == 0m) request.FulfilmentStatus = ManualPaymentFulfilmentStatus.Closed;
+                        if (remaining == 0m && transferRefund is null) request.FulfilmentStatus = ManualPaymentFulfilmentStatus.Closed;
                         break;
                     case ManualPaymentReconciliationAction.ResolveByRegistration when refunded == 0 &&
                         previous is ManualPaymentReconciliationState.Open or ManualPaymentReconciliationState.RefundRequired:
@@ -151,9 +188,11 @@ public sealed partial class ManualReconciliationService(IApplicationDbContext db
                     ManualPaymentReconciliationState.RefundRequired => "Your tournament payment is marked for refund.",
                     _ => "Your tournament payment is under reconciliation review."
                 };
+                if (claim.SettlementProvenance == SettlementProvenance.PilotSimulated)
+                    message = "Your simulated reconciliation case was updated. No funds moved.";
                 ManualPaymentJournal.Stage(db, "ManualPaymentReconciliation", nameof(ManualPaymentReconciliationCase), entry.Id,
                     actor, new { ReceiptId = receiptId, PaymentId = payment.Id, request.TournamentId, EventId = item.Id, Action = action.ToString(),
-                        Previous = previous?.ToString(), State = state.ToString(), item.RefundAmount, item.RefundCurrency, Remaining = remaining },
+                        Previous = previous?.ToString(), State = state.ToString(), Provenance = claim.SettlementProvenance.ToString(), item.RefundAmount, item.RefundCurrency, Remaining = remaining },
                     recipient, "Tournament payment update", message, now);
                 await db.SaveChangesAsync(ct);
                 return Result<bool>.Success(true);

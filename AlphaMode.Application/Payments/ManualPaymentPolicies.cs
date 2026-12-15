@@ -3,7 +3,7 @@ using AlphaMode.Domain.Enums;
 
 namespace AlphaMode.Application.Payments;
 
-public enum ManualPaymentPermission { ManageAccounts, VerifyAccounts, ConfigureTournamentPayments, VerifyTransfers, ReconcileReceipts }
+public enum ManualPaymentPermission { ManageAccounts, VerifyAccounts, ConfigureTournamentPayments, VerifyTransfers, ReconcileReceipts, VerifyOperatingEntityOwnership, ApprovePaidLeagueTransfers }
 
 public interface IManualPaymentAuthorization
 {

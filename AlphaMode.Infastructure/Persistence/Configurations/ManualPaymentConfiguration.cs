@@ -37,6 +37,7 @@ public sealed class ManualPaymentConfiguration :
     {
         b.ToTable("ReceivingBankAccountRevisions", table =>
         {
+            table.HasTrigger("TR_ReceivingBankAccountRevisions_PilotFixture");
             table.HasCheckConstraint("CK_ReceivingBankAccountRevisions_Revision",
                 "[RevisionNumber] > 0");
         });
@@ -97,6 +98,8 @@ public sealed class ManualPaymentConfiguration :
     {
         b.ToTable("ManualPaymentRequests", table =>
         {
+            table.HasTrigger("TR_ManualPaymentRequests_Settlement");
+            table.HasCheckConstraint("CK_ManualPaymentRequests_SettlementIntent", "[SettlementIntent] IN (0, 1)");
             table.HasCheckConstraint("CK_ManualPaymentRequests_Hold",
                 "([TournamentEntryHoldId] IS NULL AND [LeagueSeatReservationId] IS NOT NULL) OR ([TournamentEntryHoldId] IS NOT NULL AND [LeagueSeatReservationId] IS NULL)");
             table.HasCheckConstraint("CK_ManualPaymentRequests_Dates",
@@ -161,6 +164,8 @@ public sealed class ManualPaymentConfiguration :
     {
         b.ToTable("BankReceiptClaims", table =>
         {
+            table.HasTrigger("TR_BankReceiptClaims_Settlement");
+            table.HasCheckConstraint("CK_BankReceiptClaims_SettlementProvenance", "[SettlementProvenance] IN (0, 1, 2)");
             table.HasCheckConstraint("CK_BankReceiptClaims_Amount",
                 "[CreditedAmount] > 0");
             table.HasCheckConstraint("CK_BankReceiptClaims_Dates",

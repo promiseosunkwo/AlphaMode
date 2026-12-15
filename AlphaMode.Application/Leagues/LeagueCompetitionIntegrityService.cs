@@ -153,6 +153,8 @@ public sealed class LeagueCompetitionIntegrityService(IApplicationDbContext db, 
     internal static async Task<string?> MatchBlockAsync(IApplicationDbContext db, Match match, CancellationToken token)
     {
         if (match.TournamentId is not { } tournamentId) return null;
+        if (await db.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == tournamentId, token))
+            return "Use the official qualification playoff workflow to manage this match.";
         var tier = await db.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.TournamentId == tournamentId, token);
         if (tier is null) return null;
         if (match.Status == MatchStatus.Cancelled) return "This league fixture was superseded and cannot be used.";

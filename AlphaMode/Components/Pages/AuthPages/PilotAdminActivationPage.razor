@@ -1,0 +1,80 @@
+@page "/pilot-admin-onboarding"
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(PilotAdminOnboarding.RatePolicy)]
+@using System.ComponentModel.DataAnnotations
+@using AlphaMode.Services
+@inject IServiceProvider Services
+
+<PageTitle>Activate pilot Admin | AlphaMode</PageTitle>
+
+<h1>Activate pilot Admin</h1>
+@if (!available)
+{
+    <p role="alert">Pilot onboarding is unavailable.</p>
+}
+else if (succeeded)
+{
+    <p role="status">Pilot Admin activated. <a href="/login">Sign in</a> with your new password.</p>
+}
+else
+{
+    @if (error is not null) { <p role="alert">@error</p> }
+    <EditForm Model="Input" FormName="pilot-admin-onboarding-redeem" OnSubmit="RedeemAsync" method="post">
+        <div>
+            <label for="pilot-activation-id">Pilot Admin Identity ID</label>
+            <InputText id="pilot-activation-id" @bind-Value="Input.TargetId" maxlength="450" autocomplete="off" required />
+        </div>
+        <div>
+            <label for="pilot-activation-code">One-time code</label>
+            <InputText id="pilot-activation-code" type="password" @bind-Value="Input.Code" maxlength="4096" autocomplete="off" required />
+        </div>
+        <div>
+            <label for="pilot-new-password">New password</label>
+            <InputText id="pilot-new-password" type="password" @bind-Value="Input.Password" maxlength="100" autocomplete="new-password" required />
+        </div>
+        <div>
+            <label for="pilot-repeat-password">Confirm new password</label>
+            <InputText id="pilot-repeat-password" type="password" @bind-Value="Input.Confirmation" maxlength="100" autocomplete="new-password" required />
+        </div>
+        <button type="submit">Activate account</button>
+    </EditForm>
+}
+
+@code {
+    [SupplyParameterFromForm]
+    private RedemptionForm Input { get; set; } = new();
+
+    private bool available, succeeded;
+    private string? error;
+
+    protected override async Task OnInitializedAsync() =>
+        available = Services.GetService<PilotAdminOnboarding>() is { } service && await service.CanRedeemAsync();
+
+    private async Task RedeemAsync()
+    {
+        try
+        {
+            if (!available || Services.GetService<PilotAdminOnboarding>() is not { } service) return;
+            if (!string.Equals(Input.Password, Input.Confirmation, StringComparison.Ordinal))
+            {
+                error = "The passwords must match.";
+                return;
+            }
+            var result = await service.RedeemAsync(Input.TargetId?.Trim(), Input.Code?.Trim(), Input.Password);
+            succeeded = result.Succeeded;
+            error = result.Error;
+        }
+        finally
+        {
+            Input.Code = Input.Password = Input.Confirmation = null;
+        }
+    }
+
+    private sealed class RedemptionForm
+    {
+        public string? TargetId { get; set; }
+        public string? Code { get; set; }
+        public string? Password { get; set; }
+        public string? Confirmation { get; set; }
+    }
+}

@@ -230,7 +230,7 @@ public sealed partial class LeagueSchemaSqlServerTests
         var newExpiry = clock.Now.AddMinutes(3);
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE LeagueSeatReservations SET ExpiresAtUtc = {newExpiry} WHERE PlayerId = {player.Id}");
         var expiredClock = new CheckoutClock(newExpiry.AddSeconds(10));
-        var allocator = new AlphaMode.Application.Leagues.LeagueDirectAdmissionService(admissionDb, new LeagueAuthorization(actor),
+        var allocator = new AlphaMode.Application.Leagues.LeagueDirectAdmissionService(admissionDb, new LeagueAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants),
             league, AdmissionRegistration(admissionDb, actor), expiredClock);
         var preview = await allocator.PreviewAsync(tier.TournamentId, [seatOwner.Id]);
         Assert.True(preview.Value!.CanAdmit);
@@ -286,7 +286,7 @@ public sealed partial class LeagueSchemaSqlServerTests
         Assert.Equal(2, await db.BankReceiptClaims.CountAsync());
         Assert.Single(await db.ManualTransferSubmissions.ToListAsync());
         Assert.Equal(2, await db.TournamentRegistrations.CountAsync());
-    });
+    }, useMigrations: true);
 
     [LeagueSqlFact]
     public Task VerificationRejectsUnverifiedEvidenceAndProtectsAReplacementHoldFromLateSettlement() => WithDatabaseAsync(async (db, _) =>
@@ -364,6 +364,6 @@ public sealed partial class LeagueSchemaSqlServerTests
         new(identifier, 25, "NGN", clock.Now.AddSeconds(-1), true);
 
     private static ManualVerificationService Verification(ApplicationDbContext db, TestActor actor, TimeProvider clock) =>
-        new(db, new ManualPaymentAuthorization(actor), new SqlServerTournamentRegistrationLock(db),
+        new(db, new ManualPaymentAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants), new SqlServerTournamentRegistrationLock(db),
             new SqlServerLeagueTransaction(db), AdmissionRegistration(db, actor), clock);
 }

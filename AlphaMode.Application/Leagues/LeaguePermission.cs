@@ -11,5 +11,8 @@ public enum LeaguePermission
     ActivateSeasons,
     LockRoster,
     RecoverFixtures,
-    ApproveUnderfilledRoster
+    RunQualification,
+    ReviewQualification,
+    ApproveUnderfilledRoster,
+    CompleteSeasons
 }

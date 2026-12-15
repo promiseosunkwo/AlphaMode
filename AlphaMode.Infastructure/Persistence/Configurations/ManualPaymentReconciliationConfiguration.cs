@@ -13,6 +13,7 @@ public sealed class ManualPaymentReconciliationConfiguration :
     {
         builder.ToTable("ManualPaymentReconciliationCases", table =>
         {
+            table.HasTrigger("TR_ManualPaymentReconciliationCases_Settlement");
             table.HasCheckConstraint("CK_ManualPaymentReconciliationCases_State",
                 "[State] BETWEEN 0 AND 4");
             table.HasCheckConstraint("CK_ManualPaymentReconciliationCases_Reason",
@@ -22,6 +23,8 @@ public sealed class ManualPaymentReconciliationConfiguration :
         });
         builder.HasOne<BankReceiptClaim>().WithOne()
             .HasForeignKey<ManualPaymentReconciliationCase>(x => x.BankReceiptClaimId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<PaidLeagueTransferTerms>().WithMany().HasForeignKey(x => x.PaidLeagueTransferTermsId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.PaidLeagueTransferTermsId).IsUnique();
         builder.HasIndex(x => x.BankReceiptClaimId).IsUnique();
         builder.HasIndex(x => new { x.State, x.UpdatedAtUtc, x.Id }).IsDescending(false, true, true);
         builder.Property(x => x.BankReceiptClaimId).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
@@ -34,6 +37,7 @@ public sealed class ManualPaymentReconciliationConfiguration :
     {
         builder.ToTable("ManualPaymentReconciliationEvents", table =>
         {
+            table.HasTrigger("TR_ManualPaymentReconciliationEvents_Settlement");
             table.HasCheckConstraint("CK_ManualPaymentReconciliationEvents_Decision",
                 "LEN(LTRIM(RTRIM([AdministratorId]))) > 0 AND LEN(LTRIM(RTRIM([Reason]))) > 0 AND DATEPART(TZOFFSET, [RecordedAtUtc]) = 0");
             table.HasCheckConstraint("CK_ManualPaymentReconciliationEvents_Transition", """

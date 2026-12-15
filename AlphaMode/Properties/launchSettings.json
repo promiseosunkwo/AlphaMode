@@ -27,6 +27,23 @@
           "ASPNETCORE_ENVIRONMENT": "Development"
         }
       },
+      "Development Pilot": {
+        "commandName": "Project",
+        "dotnetRunMessages": true,
+        "launchBrowser": false,
+        "applicationUrl": "https://localhost:5714",
+        "environmentVariables": {
+          "ASPNETCORE_ENVIRONMENT": "Development",
+          "DOTNET_ENVIRONMENT": "Development",
+          "DevelopmentPilot__Enabled": "true",
+          "ConnectionStrings__DefaultConnection": "Server=DESKTOP-A8BADGT\\MSSQLSERVER02;Database=AlphaModePilotDb;Integrated Security=True;TrustServerCertificate=True",
+          "LeagueQualificationActivation__AllowedCatalog": "AlphaModePilotDb",
+          "LeagueQualificationActivation__Enabled": "false",
+          "LeagueInvitations__AllowedCatalog": "AlphaModePilotDb",
+          "LeagueInvitations__Enabled": "false",
+          "ManualPaymentExpiry__Enabled": "false"
+        }
+      },
       "IIS Express": {
         "commandName": "IISExpress",
         "launchBrowser": true,

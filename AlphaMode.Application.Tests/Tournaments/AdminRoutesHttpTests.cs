@@ -112,7 +112,7 @@ public sealed partial class AdminRoutesHttpTests
                 [
                     "/admin/dashboard", "/admin/games", "/admin/matches", "/admin/notifications",
                     "/admin/payments", "/admin/players", "/admin/prize-pools", "/admin/registrations",
-                    "/admin/reports", "/admin/settings", "/admin/tournaments",
+                    "/admin/reports", "/admin/settings", "/admin/tournaments", "/admin/bank-accounts/ownership",
                     $"/admin/tournaments/{tournament.Id}/fixtures",
                     $"/admin/tournaments/{tournament.Id}/participants"
                 ];
@@ -150,7 +150,8 @@ public sealed partial class AdminRoutesHttpTests
 
     private static async Task VerifyInteractiveDashboardAsync(string browser, string appDirectory, Uri address,
         string player, string admin, Guid[] tournaments, bool verifyPaging = false, bool verifyPlayerPortal = false,
-        Guid? directAdmissionTournament = null, bool verifyManualCheckout = false, bool verifyManualPayment = false, bool verifyReconciliation = false, Guid? leagueSeason = null, Guid? leagueRecoverySeason = null)
+        Guid? directAdmissionTournament = null, bool verifyManualCheckout = false, bool verifyManualPayment = false, bool verifyReconciliation = false, Guid? leagueSeason = null, Guid? leagueRecoverySeason = null, string? qualificationPath = null, bool verifyPaidTransfer = false,
+        Guid[]? seasonCompletionCases = null)
     {
         var command = new ProcessStartInfo("node") { WorkingDirectory = appDirectory, UseShellExecute = false };
         command.ArgumentList.Add("--experimental-websocket");
@@ -168,7 +169,11 @@ public sealed partial class AdminRoutesHttpTests
         if (verifyReconciliation) command.Environment["ALPHAMODE_RECONCILIATION_BROWSER"] = "true";
         if (directAdmissionTournament.HasValue) command.Environment["ALPHAMODE_LEAGUE_ADMISSION_BROWSER_TOURNAMENT"] = directAdmissionTournament.Value.ToString();
         if (leagueSeason.HasValue) command.Environment["ALPHAMODE_LEAGUE_SEASON_BROWSER"] = leagueSeason.Value.ToString();
+        if (seasonCompletionCases is not null)
+            command.Environment["ALPHAMODE_LEAGUE_COMPLETION_BROWSER"] = string.Join(",", seasonCompletionCases);
         if (leagueRecoverySeason.HasValue) command.Environment["ALPHAMODE_LEAGUE_RECOVERY_BROWSER"] = leagueRecoverySeason.Value.ToString();
+        if (verifyPaidTransfer) command.Environment["ALPHAMODE_PAID_LEAGUE_TRANSFER_BROWSER"] = "true";
+        if (qualificationPath is not null) command.Environment["ALPHAMODE_QUALIFICATION_PLAYOFF_BROWSER"] = qualificationPath;
         using var browserTest = Process.Start(command)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
         try
@@ -204,6 +209,9 @@ public sealed partial class AdminRoutesHttpTests
         var role = await db.Roles.SingleAsync(item => item.NormalizedName == roleName);
         db.Users.Add(user);
         db.UserRoles.Add(new IdentityUserRole<string> { UserId = user.Id, RoleId = role.Id });
+        if (roleName == "ADMIN")
+            db.UserClaims.AddRange(AlphaMode.Services.AdministrativeGrantManagementService.AvailableGrants.Select(grant =>
+                new IdentityUserClaim<string> { UserId = user.Id, ClaimType = AlphaMode.Services.DatabaseAdministrativeGrantReader.ClaimType, ClaimValue = grant }));
         await db.SaveChangesAsync();
         return email;
     }

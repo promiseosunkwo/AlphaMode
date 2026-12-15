@@ -15,7 +15,7 @@ namespace AlphaMode.Application.Payments.Services;
 
 public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificationAdministrator actor,
     ITournamentRegistrationLock tournamentLock, ILeagueTransaction leagueLock, TournamentPlayerRegistrationService registration,
-    TimeProvider clock) : IManualCheckoutService
+    TimeProvider clock, LeagueQualificationService? transferEntitlement = null) : IManualCheckoutService
 {
     public async Task<Result<Guid>> IssueAsync(Guid tournamentId, Guid? reservationId = null, CancellationToken token = default)
     {
@@ -147,8 +147,10 @@ public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificati
             var snapshot = configuration.Revision;
             // A concurrent disable or revision change must conflict with this issuance.
             configuration.Account.CoordinationToken = Guid.NewGuid();
+            var simulation = await db.PilotReceivingAccountFixtures.AnyAsync(x => x.ReceivingBankAccountRevisionId == snapshot.Id, ct);
             var request = new ManualPaymentRequest
             {
+                SettlementIntent = simulation ? SettlementIntent.PilotSimulation : SettlementIntent.ExternalBank,
                 TournamentId = tournamentId, PlayerId = player.Id, TournamentEntryHoldId = ordinary?.Id, LeagueSeatReservationId = seat?.Id,
                 ReceivingBankAccountId = snapshot.ReceivingBankAccountId, ReceivingBankAccountRevisionId = snapshot.Id,
                 Reference = reference, ExpectedAmount = tournament.EntryFee, Currency = snapshot.Currency, BankName = snapshot.BankName,
@@ -183,8 +185,15 @@ public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificati
                 ? await db.TournamentEntryHolds.AnyAsync(x => x.Id == ordinaryHoldId && x.PlayerId == player.Id &&
                     x.TournamentId == r.TournamentId && x.ReleasedAtUtc == null && x.ExpiresAtUtc > now, token) &&
                     !await HasFixturesOrLockedStageAsync(r.TournamentId, token)
-                : r.LeagueSeatReservationId is { } seatId && await CanShowLeagueTransferDetailsAsync(r, seatId, now, token));
-        var message = status == ManualTransferStatus.NeedsInformation
+                : r.LeagueSeatReservationId is { } seatId && await CanShowLeagueTransferDetailsAsync(r, player.UserId, seatId, now, token));
+        var reviewRequired = false;
+        if (player.Active && !expose && status is (ManualTransferStatus.AwaitingTransfer or ManualTransferStatus.NeedsInformation) &&
+            await IsTopUpAsync(r.Id, token))
+        {
+            reviewRequired = status == ManualTransferStatus.AwaitingTransfer || r.LeagueSeatReservationId is not { } followUpSeat ||
+                !await CanShowLeagueTransferDetailsAsync(r, player.UserId, followUpSeat, now, token);
+        }
+        var message = reviewRequired ? "The top-up requires review. Do not send a payment." : status == ManualTransferStatus.NeedsInformation
             ? await db.ManualPaymentDecisions.AsNoTracking().Where(x => x.ManualPaymentRequestId == r.Id &&
                 x.Kind == ManualPaymentDecisionKind.RequestInformation).OrderByDescending(x => x.DecidedAtUtc).ThenByDescending(x => x.Id)
                 .Select(x => x.PlayerMessage).FirstOrDefaultAsync(token)
@@ -192,20 +201,31 @@ public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificati
         var credit = status == ManualTransferStatus.Verified
             ? await PlayerManualFinancialProjection.Credits(db, player.UserId).SingleOrDefaultAsync(x => x.RequestId == r.Id, token)
             : null;
+        if (r.SettlementIntent == SettlementIntent.PilotSimulation)
+        {
+            expose = false;
+            message = "Simulated — no funds moved. Do not send a bank transfer.";
+        }
         return Result<ManualCheckout>.Success(new(r.Id, row.Name, r.ExpectedAmount, r.Currency, expose ? r.BankName : "",
             expose ? r.AccountHolder : "", expose ? r.AccountNumber : "", r.Reference, expose ? r.Instructions : "", r.PaymentDeadlineUtc,
             r.VerificationHoldUntilUtc, status, message, r.FulfilmentStatus,
-            PlayerManualFinancialProjection.Describe(status, r.Currency, credit), row.Registration));
+            PlayerManualFinancialProjection.Describe(status, r.Currency, credit), row.Registration, reviewRequired, r.SettlementIntent));
     }
 
-    private async Task<bool> CanShowLeagueTransferDetailsAsync(ManualPaymentRequest request, Guid seatId,
+    private async Task<bool> CanShowLeagueTransferDetailsAsync(ManualPaymentRequest request, string user, Guid seatId,
         DateTimeOffset now, CancellationToken token)
     {
         var tier = await db.LeagueTiers.AsNoTracking().SingleOrDefaultAsync(x => x.TournamentId == request.TournamentId, token);
         if (tier is null) return false;
         var tournament = await db.Tournaments.AsNoTracking().SingleAsync(x => x.Id == request.TournamentId, token);
+        if (await IsTopUpAsync(request.Id, token))
+            return transferEntitlement is not null && (await transferEntitlement.WithTopUpEntitlementAsync(request.Id, user,
+                (_, _) => Task.FromResult(Result<bool>.Success(true)), token)).Succeeded;
         return (await LeaguePaymentReservationPolicy.ValidateAsync(db, tier, tournament, request.PlayerId, seatId, now, token)).Succeeded;
     }
+
+    private Task<bool> IsTopUpAsync(Guid requestId, CancellationToken token) =>
+        db.PaidLeagueTransferTerms.AsNoTracking().AnyAsync(x => x.TopUpRequestId == requestId, token);
 
     public async Task<Result> SubmitAsync(Guid requestId, ManualTransferEvidence evidence, CancellationToken token = default)
     {
@@ -213,13 +233,16 @@ public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificati
         if (player is null || !player.Active) return Result.Failure("Payment request was not found.");
         var request = await db.ManualPaymentRequests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == requestId && x.PlayerId == player.Id, token);
         if (request is null) return Result.Failure("Payment request was not found.");
+        if (request.SettlementIntent == SettlementIntent.PilotSimulation)
+            return Result.Failure("This pilot request uses synthetic evidence. Do not submit bank transfer details.");
         var name = evidence.SenderName?.Trim() ?? "";
         var bank = evidence.SenderBank?.Trim() ?? "";
         var sent = evidence.TransferTime.ToUniversalTime();
         if (name.Length is < 1 or > 150 || bank.Length is < 1 or > 120 || sent == default || sent > clock.GetUtcNow())
             return Result.Failure("Enter a sender name, bank, and a valid transfer time.");
 
-        var result = await WithLockAsync(request.TournamentId, async (tier, ct) =>
+        var isTopUp = await IsTopUpAsync(requestId, token);
+        async Task<Result<bool>> SubmitUnderLockAsync(LeagueTier? tier, CancellationToken ct)
         {
             var r = await db.ManualPaymentRequests.SingleOrDefaultAsync(x => x.Id == requestId && x.PlayerId == player.Id, ct);
             if (r is null) return Result<bool>.Failure("Payment request was not found.");
@@ -236,9 +259,9 @@ public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificati
             {
                 var eventItem = await db.Tournaments.AsNoTracking().SingleAsync(x => x.Id == r.TournamentId, ct);
                 var check = await LeaguePaymentReservationPolicy.ValidateAsync(db, tier, eventItem, player.Id, seatId, now, ct);
-                if (!check.Succeeded || check.Value is null) return Result<bool>.Failure(check.Error!);
+                if ((!check.Succeeded || check.Value is null) && !isTopUp) return Result<bool>.Failure(check.Error!);
                 if (r.Status == ManualTransferStatus.AwaitingTransfer &&
-                    check.Value.AdmissionSource == LeagueAdmissionSource.OpenRegistration &&
+                    check.Value?.AdmissionSource == LeagueAdmissionSource.OpenRegistration &&
                     r.VerificationHoldUntilUtc is { } until && until > check.Value.ExpiresAtUtc)
                 {
                     var hold = await db.LeagueSeatReservations.SingleAsync(x => x.Id == seatId, ct);
@@ -262,7 +285,12 @@ public sealed class ManualCheckoutService(IApplicationDbContext db, IQualificati
             r.Status = ManualTransferStatus.Submitted;
             await db.SaveChangesAsync(ct);
             return Result<bool>.Success(true);
-        }, token);
+        }
+        if (isTopUp && transferEntitlement is null)
+            return Result.Failure("The top-up requires review.");
+        var result = isTopUp
+            ? await transferEntitlement!.WithTopUpEntitlementAsync(requestId, player.UserId, SubmitUnderLockAsync, token)
+            : await WithLockAsync(request.TournamentId, SubmitUnderLockAsync, token);
         return result.Succeeded ? Result.Success() : Result.Failure(result.Error!);
     }
 

@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace AlphaMode.Application.Leagues;
 
 public sealed class LeagueSeasonManagementService(IApplicationDbContext db, ILeagueTransaction transaction,
-    ILeagueAuthorization authorization, ITournamentService tournaments, TimeProvider clock) : ILeagueSeasonManagementService
+    ILeagueAuthorization authorization, ITournamentService tournaments, TimeProvider clock, ILeagueQualificationActivationGate? qualificationGate = null, LeagueQualificationService? qualification = null) : ILeagueSeasonManagementService
 {
     public async Task<Result<IReadOnlyList<LeagueSeasonListItem>>> ListAsync(CancellationToken token = default)
     {
@@ -43,7 +43,10 @@ public sealed class LeagueSeasonManagementService(IApplicationDbContext db, ILea
                 await db.Matches.AnyAsync(x => x.TournamentId == tier.TournamentId && x.Status != MatchStatus.Cancelled, token),
                 roster.Members, roster.Holds, roster.Blockers, roster.Eligible.Length));
         }
-        return Result<LeagueSeasonDetails>.Success(new(new(id, season.GameId, season.Code, season.Name, season.State), result));
+        var completionBlock = season.State == LeagueSeasonState.Active ? await CompletionBlockAsync(season, token) : null;
+        return Result<LeagueSeasonDetails>.Success(new(new(id, season.GameId, season.Code, season.Name, season.State),
+            result, completionBlock, season.State == LeagueSeasonState.Active && completionBlock is null &&
+            await Actor(LeaguePermission.CompleteSeasons) is not null));
     }
 
     public async Task<Result<Guid>> SaveDraftAsync(Guid? id, LeagueSeasonSetup input, CancellationToken token = default)
@@ -134,7 +137,9 @@ public sealed class LeagueSeasonManagementService(IApplicationDbContext db, ILea
         var actor = await Actor(LeaguePermission.ActivateSeasons);
         if (actor is null) return Result<bool>.Failure("Access denied.");
         var ids = await LeagueRosterQueries.GetTournamentIdsAsync(db, id, token);
-        return await transaction.ExecuteAsync(id, ids, async ct =>
+        var sourceIds = await db.QualificationRules.Where(x => x.LeagueSeasonId == id).Select(x => x.SourceTournamentId)
+            .Distinct().ToArrayAsync(token);
+        return await transaction.ExecuteSerializableAsync(id, ids.Concat(sourceIds).ToArray(), async ct =>
         {
             var season = await db.LeagueSeasons.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (season is null || season.State != LeagueSeasonState.Draft)
@@ -142,14 +147,24 @@ public sealed class LeagueSeasonManagementService(IApplicationDbContext db, ILea
             var tiers = await db.LeagueTiers.Where(x => x.LeagueSeasonId == id).OrderBy(x => x.Ordinal).ToListAsync(ct);
             if (!tiers.Select(x => x.Ordinal).SequenceEqual([1, 2]) || !tiers.Select(x => x.TournamentId).ToHashSet().SetEquals(ids))
                 return Result<bool>.Failure("Configure Tier 1 and Tier 2 before activating.");
+            if (tiers.Any(x => x.AdmissionMode is LeagueAdmissionMode.QualificationBased or LeagueAdmissionMode.Hybrid))
+            {
+                if (await Actor(LeaguePermission.RunQualification) is null) return Result<bool>.Failure("Qualification administration permission is required.");
+                if (qualificationGate is null)
+                    return Result<bool>.Failure("Qualification activation is disabled.");
+                if (await qualificationGate.GetBlockAsync(ct) is { } activationBlock)
+                    return Result<bool>.Failure(activationBlock);
+            }
             foreach (var tier in tiers)
             {
-                if (tier.AdmissionMode is LeagueAdmissionMode.QualificationBased or LeagueAdmissionMode.Hybrid)
-                    return Result<bool>.Failure("Qualification-Based and Hybrid tiers can be configured in Draft. Activation requires qualification invitations, which are unavailable in Phase 1.");
+
                 var tournament = await db.Tournaments.SingleAsync(x => x.Id == tier.TournamentId, ct);
                 var error = ValidateTier(season, tournament, new(tier.TournamentId, null, tier.Capacity,
                     tier.AdmissionMode, tier.DirectPlaces, tier.QualificationPlaces, tier.ScheduledRosterLockAtUtc));
                 if (error is not null) return Result<bool>.Failure($"Tier {tier.Ordinal}: {error}");
+                if (tier.AdmissionMode is LeagueAdmissionMode.QualificationBased or LeagueAdmissionMode.Hybrid &&
+                    await QualificationConfigurationBlockAsync(season, tier, tournament, ids, sourceIds, ct) is { } qualificationBlock)
+                    return Result<bool>.Failure($"Tier {tier.Ordinal}: {qualificationBlock}");
                 if (await HasCommitmentsAsync(tournament.Id, ct))
                     return Result<bool>.Failure($"Tier {tier.Ordinal} has existing commitments.");
             }
@@ -158,6 +173,102 @@ public sealed class LeagueSeasonManagementService(IApplicationDbContext db, ILea
             await db.SaveChangesAsync(ct);
             return Result<bool>.Success(true);
         }, token);
+    }
+
+    public async Task<Result<bool>> CompleteAsync(Guid id, CancellationToken token = default)
+    {
+        var actor = await Actor(LeaguePermission.CompleteSeasons);
+        if (actor is null) return Result<bool>.Failure("Access denied.");
+        var tournamentIds = await LeagueRosterQueries.GetTournamentIdsAsync(db, id, token);
+        try
+        {
+            return await transaction.ExecuteSerializableAsync(id, tournamentIds, async ct =>
+            {
+                var season = await db.LeagueSeasons.SingleOrDefaultAsync(x => x.Id == id, ct);
+                if (season is null) return Result<bool>.Failure("Season not found.");
+                if (season.State == LeagueSeasonState.Completed) return Result<bool>.Success(true);
+                if (season.State != LeagueSeasonState.Active)
+                    return Result<bool>.Failure("Only an Active season can be completed.");
+                var currentIds = await LeagueRosterQueries.GetTournamentIdsAsync(db, id, ct);
+                if (!currentIds.ToHashSet().SetEquals(tournamentIds))
+                    return Result<bool>.Failure("Tier tournament links changed. Reload and try again.");
+                if (await CompletionBlockAsync(season, ct) is { } block)
+                    return Result<bool>.Failure(block);
+
+                season.State = LeagueSeasonState.Completed;
+                Audit(id, actor, "LeagueSeasonCompleted", new { TournamentIds = currentIds, CompletedAtUtc = clock.GetUtcNow() });
+                await db.SaveChangesAsync(ct);
+                return Result<bool>.Success(true);
+            }, token);
+        }
+        catch (DbUpdateException)
+        {
+            return Result<bool>.Failure("Season completion could not be saved. Reload and try again.");
+        }
+    }
+
+    private async Task<string?> CompletionBlockAsync(LeagueSeason season, CancellationToken token)
+    {
+        var tiers = await db.LeagueTiers.AsNoTracking().Where(x => x.LeagueSeasonId == season.Id)
+            .OrderBy(x => x.Ordinal).Select(x => new { x.Ordinal, x.TournamentId }).ToListAsync(token);
+        if (!tiers.Select(x => x.Ordinal).SequenceEqual([1, 2]) ||
+            tiers.Select(x => x.TournamentId).Distinct().Count() != 2)
+            return "The season requires distinct Tier 1 and Tier 2 tournaments.";
+
+        foreach (var tier in tiers)
+        {
+            var tournament = await db.Tournaments.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tier.TournamentId, token);
+            if (tournament is null || tournament.GameId != season.GameId || tournament.Format != TournamentFormat.League)
+                return $"Tier {tier.Ordinal} must link to a League tournament for the season's game.";
+            if (tournament.Status != TournamentStatus.Completed)
+                return $"Complete the Tier {tier.Ordinal} tournament before completing the season.";
+            var matches = db.Matches.Where(x => x.TournamentId == tournament.Id && x.Status != MatchStatus.Cancelled);
+            if (!await matches.AnyAsync(x => x.Status == MatchStatus.Completed, token) ||
+                await matches.AnyAsync(x => x.Status != MatchStatus.Completed, token))
+                return $"Tier {tier.Ordinal} has missing or unfinished match results.";
+        }
+
+        return null;
+    }
+
+    private async Task<string?> QualificationConfigurationBlockAsync(LeagueSeason season, LeagueTier tier,
+        Tournament destination, IReadOnlyCollection<Guid> tournamentIds, IReadOnlyCollection<Guid> sourceIds, CancellationToken token)
+    {
+        var rule = await db.QualificationRules.AsNoTracking().Where(x => x.LeagueTierId == tier.Id &&
+            x.LeagueSeasonId == season.Id).OrderByDescending(x => x.Revision).FirstOrDefaultAsync(token);
+        if (rule is null || rule.FirstRank < 1 || (long)rule.LastRank - rule.FirstRank + 1 != tier.QualificationPlaces)
+            return "A qualification rule covering the configured allocation is required.";
+        if (!sourceIds.Contains(rule.SourceTournamentId) || tournamentIds.Contains(rule.SourceTournamentId) ||
+            !await db.Tournaments.AnyAsync(x => x.Id == rule.SourceTournamentId && x.GameId == season.GameId &&
+                x.Format == TournamentFormat.League && x.Status == TournamentStatus.Completed, token) ||
+            await db.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == rule.SourceTournamentId, token))
+            return "Select a completed same-game league competition as the qualification source.";
+        if (qualification is null || !await qualification.HasRankableSourceAsync(rule.SourceTournamentId, season.GameId, rule.LastRank, token))
+            return "The source requires complete results and standings covering the qualifying places.";
+        if (await db.LeagueQualificationRuns.AnyAsync(x => x.QualificationRuleId == rule.Id && x.IsCurrent &&
+            x.State == LeagueQualificationRunState.ReviewRequired, token))
+            return "The current qualification run requires review.";
+        if (destination.RegistrationOpenDate is not { } opens || destination.RegistrationDeadline is not { } closes)
+            return "Registration opening and closing dates are required for invitations.";
+        var start = new DateTimeOffset(DateTime.SpecifyKind(opens, DateTimeKind.Utc));
+        if (start < clock.GetUtcNow()) start = clock.GetUtcNow();
+        var cutoff = tier.ScheduledRosterLockAtUtc.AddHours(-tier.ReplacementCutoffHours);
+        var firstDeadline = start.AddHours(tier.InitialInvitationHours);
+        var replacementDeadline = firstDeadline.AddHours(tier.ReplacementInvitationHours);
+        if (firstDeadline >= cutoff || replacementDeadline > tier.ScheduledRosterLockAtUtc ||
+            replacementDeadline.UtcDateTime > closes)
+            return "The calendar must allow a complete initial invitation and replacement window before registration and roster lock.";
+        if (destination.EntryFee > 0 && !await (
+            from settings in db.TournamentManualPaymentSettings
+            join revision in db.ReceivingBankAccountRevisions on settings.ReceivingBankAccountRevisionId equals revision.Id
+            join account in db.ReceivingBankAccounts on revision.ReceivingBankAccountId equals account.Id
+            where settings.TournamentId == destination.Id && settings.ReceivingBankAccountId == account.Id &&
+                settings.Currency == "NGN" && revision.Currency == "NGN" && account.CurrentRevision == revision.RevisionNumber &&
+                account.Status == ReceivingBankAccountStatus.Active &&
+                db.ReceivingBankAccountVerifications.Any(x => x.ReceivingBankAccountRevisionId == revision.Id)
+            select settings.Id).AnyAsync(token))
+            return "Paid qualification requires an active verified NGN receiving account.";
+        return null;
     }
 
     public Task<Result<bool>> ApproveUnderfilledAsync(Guid seasonId, Guid tierId, int revision, string reason, CancellationToken token = default) =>

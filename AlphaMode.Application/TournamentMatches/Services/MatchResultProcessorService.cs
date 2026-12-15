@@ -27,8 +27,12 @@ public class MatchResultProcessor : IMatchResultProcessor
         int? onePenalty, int? twoPenalty, CancellationToken token) =>
         ProcessCoreAsync(match, one, two, extraTime, onePenalty, twoPenalty, true, token);
 
+    internal Task<Result> ProcessPlayoffAsync(Match match, int one, int two, bool extraTime,
+        int? onePenalty, int? twoPenalty, CancellationToken token) =>
+        ProcessCoreAsync(match, one, two, extraTime, onePenalty, twoPenalty, false, token, playoff: true);
+
     private async Task<Result> ProcessCoreAsync(Match match, int playerOneScore, int playerTwoScore,
-        bool wentToExtraTime, int? playerOnePenaltyScore, int? playerTwoPenaltyScore, bool championship, CancellationToken cancellationToken)
+        bool wentToExtraTime, int? playerOnePenaltyScore, int? playerTwoPenaltyScore, bool championship, CancellationToken cancellationToken, bool playoff = false)
     {
         if (!await CanProcessAsync(match, championship, cancellationToken))
             return Result.Failure("Use the stage-specific result path for this match.");
@@ -58,7 +62,7 @@ public class MatchResultProcessor : IMatchResultProcessor
             playerOnePenaltyScore,
             playerTwoPenaltyScore);
 
-        ApplyCareerStatistics(match, playerOneScore, playerTwoScore);
+        if (!playoff) ApplyCareerStatistics(match, playerOneScore, playerTwoScore);
 
         if (match.Tournament.Format == TournamentFormat.League)
         {
@@ -167,7 +171,7 @@ public class MatchResultProcessor : IMatchResultProcessor
                 (m.QualificationStageId != null || m.ChampionshipStageId != null), token);
     }
 
-    private async Task<Result> ReverseCoreAsync(Match match, bool championship, CancellationToken cancellationToken)
+    private async Task<Result> ReverseCoreAsync(Match match, bool championship, CancellationToken cancellationToken, bool playoff = false)
     {
         if (!await CanProcessAsync(match, championship, cancellationToken))
             return Result.Failure("Use the stage-specific result path for this match.");

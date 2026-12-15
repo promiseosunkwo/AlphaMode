@@ -11,6 +11,7 @@ using AlphaMode.Infastructure.Persistence;
 using AlphaMode.Infrastructure.Persistence;
 using AlphaMode.Services;
 using Microsoft.EntityFrameworkCore;
+using Registration = AlphaMode.Domain.Entities.TournamentRegistration;
 
 namespace AlphaMode.Application.Tests.Leagues;
 
@@ -98,10 +99,177 @@ public sealed partial class LeagueSchemaSqlServerTests
         await db.SaveChangesAsync();
         await AdminRoutesHttpTests.VerifyPagingBrowserAsync(db, db.Database.GetConnectionString()!,
             Environment.GetEnvironmentVariable("ALPHAMODE_LEAGUE_SEASON_TEST_BROWSER")!, leagueSeason: season.Id);
+    }, useMigrations: true);
+
+    [LeagueSeasonBrowserFact]
+    public Task AdminBrowserCompletesSeasonAndPreservesTournamentHistory() => WithDatabaseAsync(async (db, _) =>
+    {
+        var ready = await SeedCompletedTierTournamentsAsync(db);
+        var tierOneIncomplete = await SeedRosterAsync(db, "ONE");
+        var tierTwoIncomplete = await SeedRosterAsync(db, "TWO");
+        await CompleteFixtureAsync(db, tierOneIncomplete.Season, tierOneIncomplete.Other, tierOneIncomplete.Registrations);
+        await CompleteFixtureAsync(db, tierTwoIncomplete.Season, tierTwoIncomplete.Tier, tierTwoIncomplete.Registrations);
+
+        var registration = ready.Registrations[0];
+        var matches = await db.Matches.Where(x => x.TournamentId == ready.Tier.TournamentId ||
+            x.TournamentId == ready.Other.TournamentId).ToListAsync();
+        foreach (var match in matches)
+        {
+            match.WinnerId = match.PlayerOneId;
+            db.MatchScores.Add(new MatchScore { MatchId = match.Id, PlayerOneScore = 2, PlayerTwoScore = 1 });
+            db.TournamentStandings.Add(new TournamentStanding
+            {
+                TournamentId = match.TournamentId!.Value, PlayerId = registration.PlayerId,
+                Played = 1, Wins = 1, Points = 3, ScoreFor = 2, ScoreAgainst = 1
+            });
+        }
+        db.Payments.Add(new Payment
+        {
+            PlayerId = registration.PlayerId, TournamentId = registration.TournamentId,
+            TournamentRegistrationId = registration.Id, Amount = 5000m, Currency = "NGN",
+            Status = PaymentStatus.Completed, Type = PaymentType.TournamentEntry, Method = PaymentMethod.BankTransfer,
+            TransactionReference = "season-browser-existing-payment"
+        });
+        await db.SaveChangesAsync();
+        var standings = await ReadStandingsAsync();
+        var results = await ReadResultsAsync();
+        var payments = await ReadPaymentsAsync();
+
+        await AdminRoutesHttpTests.VerifyPagingBrowserAsync(db, db.Database.GetConnectionString()!,
+            Environment.GetEnvironmentVariable("ALPHAMODE_LEAGUE_SEASON_TEST_BROWSER")!,
+            seasonCompletionCases: [ready.Season.Id, tierOneIncomplete.Season.Id, tierTwoIncomplete.Season.Id]);
+
+        var actor = await db.Users.Where(x => x.UserName == "paging-admin@example.test").Select(x => x.Id).SingleAsync();
+        Assert.Equal(LeagueSeasonState.Completed,
+            await db.LeagueSeasons.Where(x => x.Id == ready.Season.Id).Select(x => x.State).SingleAsync());
+        Assert.Equal(2, await db.LeagueSeasons.CountAsync(x => x.State == LeagueSeasonState.Active));
+        var audit = Assert.Single(await ReadAuditAsync());
+        Assert.Equal(actor, audit.UserId);
+        Assert.Equal(ready.Season.Id.ToString(), audit.EntityId);
+        Assert.Contains("CompletedAtUtc", audit.Changes);
+
+        // The completed page has no action to replay. Retry through the same application service with the browser Admin's ID.
+        Assert.True((await SeasonManagement(db, new TestActor(actor, admin: true)).CompleteAsync(ready.Season.Id)).Succeeded);
+        Assert.Equal(audit.Id, Assert.Single(await ReadAuditAsync()).Id);
+        Assert.Equal(standings, await ReadStandingsAsync());
+        Assert.Equal(results, await ReadResultsAsync());
+        Assert.Equal(payments, await ReadPaymentsAsync());
+
+        Task<List<AuditLog>> ReadAuditAsync() =>
+            db.AuditLogs.AsNoTracking().Where(x => x.Action == "LeagueSeasonCompleted").ToListAsync();
+
+        async Task<string> ReadStandingsAsync() => System.Text.Json.JsonSerializer.Serialize(
+            await db.TournamentStandings.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+
+        async Task<string> ReadResultsAsync() => System.Text.Json.JsonSerializer.Serialize(await db.Matches
+            .OrderBy(x => x.Id).Select(x => new { x.Id, x.TournamentId, x.Status, x.ResultType, x.WinnerId,
+                Score = x.Score == null ? null : new { x.Score.Id, x.Score.PlayerOneScore, x.Score.PlayerTwoScore } })
+            .ToListAsync());
+
+        async Task<string> ReadPaymentsAsync() => System.Text.Json.JsonSerializer.Serialize(
+            await db.Payments.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+    }, useMigrations: true);
+
+    [LeagueSqlFact]
+    public Task ConcurrentSeasonCompletionIsAuditedOnceAndPreservesTournamentHistory() => WithDatabaseAsync(async (db, options) =>
+    {
+        var seed = await SeedCompletedTierTournamentsAsync(db);
+        var registration = seed.Registrations[0];
+        var standing = new TournamentStanding
+        {
+            TournamentId = seed.Tier.TournamentId, PlayerId = registration.PlayerId, Points = 3
+        };
+        var payment = new Payment
+        {
+            PlayerId = registration.PlayerId, TournamentId = seed.Tier.TournamentId,
+            TournamentRegistrationId = registration.Id, Amount = 5000m, TransactionReference = "season-completion-test"
+        };
+        db.AddRange(standing, payment);
+        await db.SaveChangesAsync();
+
+        await using var second = new ApplicationDbContext(options);
+        var completions = await Task.WhenAll(SeasonManagement(db, TestActor.Admin).CompleteAsync(seed.Season.Id),
+            SeasonManagement(second, TestActor.Admin).CompleteAsync(seed.Season.Id));
+        Assert.All(completions, result => Assert.True(result.Succeeded, result.Error));
+        Assert.True((await SeasonManagement(db, TestActor.Admin).CompleteAsync(seed.Season.Id)).Succeeded);
+        Assert.False((await SeasonManagement(db, TestActor.Admin).ActivateAsync(seed.Season.Id)).Succeeded);
+        Assert.Equal(LeagueSeasonState.Completed, (await db.LeagueSeasons.AsNoTracking().SingleAsync()).State);
+        var audit = Assert.Single(await db.AuditLogs.Where(x => x.Action == "LeagueSeasonCompleted").ToListAsync());
+        Assert.Equal("test-admin", audit.UserId);
+        Assert.Equal(seed.Season.Id.ToString(), audit.EntityId);
+        Assert.Contains("CompletedAtUtc", audit.Changes);
+        Assert.Equal(3, (await db.TournamentStandings.AsNoTracking().SingleAsync(x => x.Id == standing.Id)).Points);
+        Assert.Equal(5000m, (await db.Payments.AsNoTracking().SingleAsync(x => x.Id == payment.Id)).Amount);
+        Assert.Equal(2, await db.Matches.CountAsync(x => x.Status == MatchStatus.Completed));
+        Assert.Equal(3, await db.TournamentRegistrations.CountAsync());
     });
 
+    [LeagueSqlFact]
+    public Task SeasonCompletionRejectsUnauthorizedMissingDraftAndIncompleteCompetitions() => WithDatabaseAsync(async (db, _) =>
+    {
+        var seed = await SeedRosterAsync(db);
+        var admin = SeasonManagement(db, TestActor.Admin);
+        Assert.False((await SeasonManagement(db, new TestActor(null)).CompleteAsync(seed.Season.Id)).Succeeded);
+        Assert.False((await SeasonManagement(db, new TestActor("player")).CompleteAsync(seed.Season.Id)).Succeeded);
+        Assert.False((await admin.CompleteAsync(Guid.NewGuid())).Succeeded);
+
+        seed.Season.State = LeagueSeasonState.Draft;
+        await db.SaveChangesAsync();
+        Assert.False((await admin.CompleteAsync(seed.Season.Id)).Succeeded);
+        var season = await db.LeagueSeasons.SingleAsync();
+        season.State = LeagueSeasonState.Active;
+        await db.SaveChangesAsync();
+        Assert.Contains("Tier 1", (await admin.CompleteAsync(season.Id)).Error);
+        await CompleteFixtureAsync(db, seed.Season, seed.Tier, seed.Registrations);
+        Assert.Contains("Tier 2", (await admin.CompleteAsync(season.Id)).Error);
+        await db.LeagueMemberships.ExecuteDeleteAsync();
+        await db.LeagueTiers.Where(x => x.Id == seed.Tier.Id).ExecuteDeleteAsync();
+        Assert.False((await admin.CompleteAsync(season.Id)).Succeeded);
+        db.LeagueTiers.Add(seed.Tier);
+        await db.SaveChangesAsync();
+        await db.LeagueTiers.Where(x => x.Id == seed.Other.Id).ExecuteDeleteAsync();
+        Assert.False((await admin.CompleteAsync(season.Id)).Succeeded);
+        Assert.Equal(LeagueSeasonState.Active, (await db.LeagueSeasons.AsNoTracking().SingleAsync()).State);
+        Assert.False(await db.AuditLogs.AnyAsync(x => x.Action == "LeagueSeasonCompleted"));
+    });
+
+    [LeagueSqlFact]
+    public Task SeasonCompletionRollsBackWhenAuditWriteFails() => WithDatabaseAsync(async (db, _) =>
+    {
+        var seed = await SeedCompletedTierTournamentsAsync(db);
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE AuditLogs WITH NOCHECK ADD CONSTRAINT CK_TestRejectSeasonCompletion
+                CHECK (Action <> 'LeagueSeasonCompleted')
+            """);
+        Assert.False((await SeasonManagement(db, TestActor.Admin).CompleteAsync(seed.Season.Id)).Succeeded);
+        Assert.Equal(LeagueSeasonState.Active, (await db.LeagueSeasons.AsNoTracking().SingleAsync()).State);
+        Assert.False(await db.AuditLogs.AnyAsync(x => x.Action == "LeagueSeasonCompleted"));
+    });
+
+    private static async Task<(LeagueSeason Season, LeagueTier Tier, LeagueTier Other, Registration[] Registrations)>
+        SeedCompletedTierTournamentsAsync(ApplicationDbContext db)
+    {
+        var seed = await SeedRosterAsync(db);
+        await CompleteFixtureAsync(db, seed.Season, seed.Tier, seed.Registrations);
+        await CompleteFixtureAsync(db, seed.Season, seed.Other, seed.Registrations);
+        return seed;
+    }
+
+    private static async Task CompleteFixtureAsync(ApplicationDbContext db, LeagueSeason season, LeagueTier tier,
+        Registration[] registrations)
+    {
+        var tournament = await db.Tournaments.SingleAsync(x => x.Id == tier.TournamentId);
+        tournament.Status = TournamentStatus.Completed;
+        db.Matches.Add(new Match
+        {
+            TournamentId = tournament.Id, GameId = season.GameId, PlayerOneId = registrations[0].PlayerId,
+            PlayerTwoId = registrations[1].PlayerId, Status = MatchStatus.Completed
+        });
+        await db.SaveChangesAsync();
+    }
+
     private static LeagueSeasonManagementService SeasonManagement(ApplicationDbContext db, TestActor actor) =>
-        new(db, new SqlServerLeagueTransaction(db), new LeagueAuthorization(actor),
+        new(db, new SqlServerLeagueTransaction(db), new LeagueAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants),
             new TournamentService(db, new QualificationOptions(false), new SqlServerTournamentRegistrationLock(db), actor),
             TimeProvider.System);
 
@@ -117,27 +285,27 @@ public sealed partial class LeagueSchemaSqlServerTests
             DateTimeOffset.UtcNow.Date.AddDays(8));
 
     private static async Task<(LeagueSeason Season, LeagueTier Tier, LeagueTier Other, AlphaMode.Domain.Entities.TournamentRegistration[] Registrations)>
-        SeedRosterAsync(ApplicationDbContext db)
+        SeedRosterAsync(ApplicationDbContext db, string suffix = "")
     {
-        var game = TestData.Game("Phase One Browser Game");
+        var game = TestData.Game("Phase One Browser Game" + suffix);
         var first = TestData.Tournament(game, TournamentStatus.Upcoming);
         first.Name = "Phase One Ready Tier";
-        first.Slug = "phase-one-ready-tier";
+        first.Slug = "phase-one-ready-tier" + suffix;
         first.Format = TournamentFormat.League;
         first.StartDate = DateTime.UtcNow.AddMinutes(20);
         first.RegistrationDeadline = DateTime.UtcNow.AddHours(-1);
         var second = TestData.Tournament(game, TournamentStatus.Upcoming);
         second.Name = "Phase One Waiting Tier";
-        second.Slug = "phase-one-waiting-tier";
+        second.Slug = "phase-one-waiting-tier" + suffix;
         second.Format = TournamentFormat.League;
-        var season = new LeagueSeason { GameId = game.Id, Code = "READY", Name = "Phase One Roster Fixture", State = LeagueSeasonState.Active };
+        var season = new LeagueSeason { GameId = game.Id, Code = "READY" + suffix, Name = "Phase One Roster Fixture" + suffix, State = LeagueSeasonState.Active };
         var tier = NewTier(season.Id, first.Id, 1);
         var other = NewTier(season.Id, second.Id, 2);
         tier.Capacity = 4;
         tier.AdmissionMode = LeagueAdmissionMode.OpenRegistration;
         tier.DirectPlaces = tier.QualificationPlaces = 0;
         db.AddRange(game, first, second, season, tier, other);
-        var players = Enumerable.Range(1, 3).Select(x => TestData.Player($"PhaseOnePlayer{x}")).ToArray();
+        var players = Enumerable.Range(1, 3).Select(x => TestData.Player($"PhaseOnePlayer{suffix}{x}")).ToArray();
         db.AddRange(players);
         var registrations = players.Select(player => new AlphaMode.Domain.Entities.TournamentRegistration
         {

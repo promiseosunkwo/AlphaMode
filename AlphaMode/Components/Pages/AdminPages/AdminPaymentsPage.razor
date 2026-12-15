@@ -5,6 +5,7 @@
 
 @using AlphaMode.Application.Common.Models
 @using AlphaMode.Application.Payments.DTOs
+@using AlphaMode.Application.Payments
 @using AlphaMode.Application.Payments.Interfaces
 @using AlphaMode.Application.Payments.Requests
 @using AlphaMode.Domain.Enums
@@ -60,15 +61,19 @@
         </div>
 
         <div>
-            <span>Completed revenue</span>
+            <span>Completed independently verified NGN revenue</span>
 
             <strong>
                 ₦@summary.CompletedRevenue.ToString("N0")
             </strong>
 
             <small>
-                @summary.CompletedCount completed payments
+                @summary.CompletedCount completed payments across all classes
             </small>
+            @foreach (var total in summary.SettlementTotals)
+            {
+                <p>@SettlementLabels.Text(total.Provenance) · @total.Currency @total.Amount.ToString("N2")</p>
+            }
         </div>
 
     </article>
@@ -351,6 +356,7 @@
                     <td>
 
                         <span class="@GetStatusClass(payment.Status)"><span class="payment-status-dot"></span>@GetStatusText(payment.Status)</span>
+                        @if (payment.Provenance is { } provenance) { <small>@SettlementLabels.Text(provenance)</small> }
 
                     </td>
 
@@ -487,6 +493,7 @@
                 <span class="@GetStatusClass(selectedDetails.Status)">
 
                     <span class="payment-status-dot"></span>@GetStatusText(selectedDetails.Status)</span>
+                @if (selectedDetails.Provenance is { } provenance) { <p>@SettlementLabels.Text(provenance)</p> }
 
             </div>
 

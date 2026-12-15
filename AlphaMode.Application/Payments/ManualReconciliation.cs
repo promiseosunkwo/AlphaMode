@@ -4,7 +4,8 @@ using AlphaMode.Domain.Enums;
 namespace AlphaMode.Application.Payments;
 
 public sealed record ReconciliationRow(Guid ReceiptId, Guid RequestId, string Reference, string Tournament, string Player,
-    decimal Credit, string Currency, DateTimeOffset VerifiedAt, Guid? CaseId, ManualPaymentReconciliationState? State);
+    decimal Credit, string Currency, DateTimeOffset VerifiedAt, Guid? CaseId, ManualPaymentReconciliationState? State,
+    SettlementProvenance Provenance = SettlementProvenance.HistoricalUnresolved);
 
 public sealed record ReconciliationHistory(ManualPaymentReconciliationAction Action, string Administrator, string Reason,
     DateTimeOffset At, ManualPaymentReconciliationState? Previous, ManualPaymentReconciliationState Result,
@@ -17,7 +18,8 @@ public sealed record RecordedBankRefund(string? DebitInstitution, string? DebitF
     decimal Amount, string? Currency, DateTimeOffset BankPostedAt, bool IndependentlyConfirmed, string? DebitAccountNumber = null);
 
 public sealed record ReconciliationCurrencyTotals(string Currency, decimal Verified, decimal Fulfilled,
-    decimal AwaitingReconciliation, decimal Refunded, decimal OutstandingRefunds);
+    decimal AwaitingReconciliation, decimal Refunded, decimal OutstandingRefunds,
+    SettlementProvenance Provenance = SettlementProvenance.HistoricalUnresolved);
 
 public interface IManualReconciliationService
 {

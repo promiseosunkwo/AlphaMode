@@ -1,0 +1,121 @@
+﻿@page "/admin/bank-accounts/ownership"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Common.Models
+@using AlphaMode.Application.Payments.Services
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Operating entity verification | AlphaMode</PageTitle>
+<AdminPageHeader Title="Operating entity verification" Description="Record and review ownership evidence for specific bank account revisions." />
+<a href="/admin/bank-accounts">Back to bank accounts</a>
+@if (error is not null) { <p role="alert">@error</p> }
+@if (notice is not null) { <p role="status">@notice</p> }
+@if (loading) { <PortalSkeleton Label="Loading ownership verification" /> }
+@if (workspace is not null)
+{
+    <section class="adm-panel">
+        <h2>Add operating entity</h2>
+        <label>Legal name <input maxlength="200" @bind="name" /></label>
+        <label>Registry identifier <input maxlength="100" @bind="registry" /></label>
+        <button class="adm-button primary" disabled="@busy" @onclick="AddAsync">Add operating entity</button>
+    </section>
+    <section class="adm-panel">
+        <h2>Verify account revision</h2>
+        <label>Bank account revision
+            <select @bind="revision">
+                <option value="">Select a revision</option>
+                @foreach (var item in workspace.Revisions)
+                {
+                    <option value="@item.Id">@item.Nickname · ending @item.AccountEnding · revision @item.Revision · @item.Currency</option>
+                }
+            </select>
+        </label>
+        <label>Operating entity
+            <select @bind="entity">
+                <option value="">Select an entity</option>
+                @foreach (var item in workspace.Entities)
+                {
+                    <option value="@item.Id">@item.LegalName (@item.RegistryCode)</option>
+                }
+            </select>
+        </label>
+        <label>Verification method <input maxlength="300" @bind="method" /></label>
+        <label>Evidence reference <input maxlength="200" @bind="evidence" /></label>
+        <button class="adm-button primary" disabled="@(busy || revision is null || entity is null)" @onclick="VerifyAsync">Record verification</button>
+    </section>
+    <section class="adm-panel">
+        <h2>Verification history</h2>
+        @if (workspace.History.Count == 0) { <p>No operating entity ownership has been verified.</p> }
+        @foreach (var item in workspace.History)
+        {
+            <article>
+                <h3>@item.Account · revision @item.Revision</h3>
+                <p>@item.Entity · @(item.RevokedAt.HasValue ? "Revoked" : "Verified")</p>
+                <p>Verified by @item.Verifier on @item.VerifiedAt.ToString("u")</p>
+                <p>@item.Method · @item.EvidenceReference</p>
+                @if (item.RevokedAt is { } revoked)
+                {
+                    <p>Revoked by @item.RevokedBy on @revoked.ToString("u"). @item.RevocationReason</p>
+                }
+                else
+                {
+                    <button class="adm-button" disabled="@busy" @onclick="() => revokeId = item.Id">Revoke verification</button>
+                    @if (revokeId == item.Id)
+                    {
+                        <label>Revocation reason <input maxlength="500" @bind="reason" /></label>
+                        <button class="adm-button primary" disabled="@busy" @onclick="RevokeAsync">Confirm revocation</button>
+                    }
+                }
+            </article>
+        }
+    </section>
+}
+
+@code {
+    private OwnershipWorkspace? workspace;
+    private string name = "", registry = "", method = "", evidence = "", reason = "";
+    private Guid? revision, entity, revokeId;
+    private string? error, notice;
+    private bool busy, loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { await LoadAsync(); }
+        finally { loading = false; }
+    }
+
+    private async Task LoadAsync()
+    {
+        using var scope = ScopeFactory.CreateScope();
+        var result = await scope.ServiceProvider.GetRequiredService<ReceivingAccountOwnershipService>().ReadAsync();
+        workspace = result.Value;
+        if (!result.Succeeded) error = result.Error;
+    }
+
+    private Task AddAsync() => RunAsync(service => service.AddEntityAsync(name, registry), "Operating entity added.");
+    private Task VerifyAsync() => revision is { } revisionId && entity is { } entityId
+        ? RunAsync(service => service.VerifyAsync(revisionId, entityId, method, evidence), "Ownership verified.")
+        : Task.CompletedTask;
+    private Task RevokeAsync() => revokeId is { } id
+        ? RunAsync(service => service.RevokeAsync(id, reason), "Verification revoked.")
+        : Task.CompletedTask;
+
+    private async Task RunAsync(Func<ReceivingAccountOwnershipService, Task<Result<Guid>>> action, string success)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            using var scope = ScopeFactory.CreateScope();
+            var result = await action(scope.ServiceProvider.GetRequiredService<ReceivingAccountOwnershipService>());
+            if (!result.Succeeded) { error = result.Error; return; }
+            notice = success;
+            revokeId = null;
+            await LoadAsync();
+        }
+        finally { busy = false; }
+    }
+}

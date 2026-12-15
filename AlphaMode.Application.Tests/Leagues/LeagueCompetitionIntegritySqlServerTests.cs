@@ -116,10 +116,10 @@ public sealed partial class LeagueSchemaSqlServerTests
             Environment.GetEnvironmentVariable("ALPHAMODE_LEAGUE_SEASON_TEST_BROWSER")!, leagueRecoverySeason: seeded.SeasonId);
         Assert.Equal(3, await db.Matches.CountAsync(x => x.Status == MatchStatus.Cancelled));
         Assert.Equal(1, await db.Matches.CountAsync(x => x.Status == MatchStatus.Pending));
-    });
+    }, useMigrations: true);
 
     private static LeagueCompetitionIntegrityService Integrity(ApplicationDbContext db, TestActor actor) =>
-        new(db, new SqlServerLeagueTransaction(db), new LeagueAuthorization(actor), TimeProvider.System);
+        new(db, new SqlServerLeagueTransaction(db), new LeagueAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants), TimeProvider.System);
 
     private static TournamentFixtureService IntegrityFixtures(ApplicationDbContext db) =>
         new(db, new TournamentStandingsQueryService(db), actor: TestActor.Admin,

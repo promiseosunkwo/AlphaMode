@@ -88,10 +88,20 @@ public sealed class LeagueQualificationRunConfiguration : IEntityTypeConfigurati
         {
             table.HasCheckConstraint("CK_LeagueQualificationRuns_Dates",
                 "[CapturedAtUtc] >= [SourceFinalizedAtUtc]");
+            table.HasCheckConstraint("CK_LeagueQualificationRuns_Revision",
+                "[RunRevision] > 0 AND (([IsCurrent] = 1 AND [State] IN (0, 1)) OR ([IsCurrent] = 0 AND [State] = 2))");
+            table.HasCheckConstraint("CK_LeagueQualificationRuns_Fingerprint",
+                "([State] <> 1 AND [FingerprintVersion] = 0 AND [SourceFingerprint] IS NULL) OR " +
+                "([FingerprintVersion] > 0 AND [SourceFingerprint] IS NOT NULL AND LEN([SourceFingerprint]) = 64)");
         });
         b.HasOne<QualificationRule>().WithMany().HasForeignKey(x => x.QualificationRuleId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => x.OperationId).IsUnique();
-        b.HasIndex(x => x.QualificationRuleId).IsUnique();
+        b.HasIndex(x => new { x.QualificationRuleId, x.RunRevision }).IsUnique();
+        b.HasIndex(x => x.QualificationRuleId).IsUnique().HasFilter("[IsCurrent] = 1");
+        b.Property(x => x.SourceFingerprint).HasMaxLength(64).IsUnicode(false);
+        b.Property(x => x.RunRevision).HasDefaultValue(1);
+        b.Property(x => x.IsCurrent).HasDefaultValue(true);
+        b.Property(x => x.Version).IsRowVersion();
     }
 }
 
@@ -200,6 +210,9 @@ public sealed class TournamentInvitationConfiguration : IEntityTypeConfiguration
                 "[State] BETWEEN 0 AND 4 AND (([State] = 0 AND [RespondedAtUtc] IS NULL) OR ([State] <> 0 AND [RespondedAtUtc] IS NOT NULL))");
         });
         b.HasOne<LeagueSeatReservation>().WithMany().HasForeignKey(x => x.LeagueSeatReservationId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<LeagueSeatReservation>().WithMany().HasForeignKey(x => x.ReplacesReservationId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<LeagueMembership>().WithMany().HasForeignKey(x => x.PaidSourceMembershipId).OnDelete(DeleteBehavior.Restrict);
+        b.HasIndex(x => x.ReplacesReservationId).IsUnique().HasFilter("[ReplacesReservationId] IS NOT NULL");
         b.HasIndex(x => x.OperationId).IsUnique();
         b.HasIndex(x => x.LeagueSeatReservationId).IsUnique().HasFilter("[State] = 0");
         b.HasIndex(x => new { x.State, x.DeadlineAtUtc });

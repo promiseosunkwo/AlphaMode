@@ -20,9 +20,20 @@ internal static class LeaguePaymentReservationPolicy
                 x.State != LeagueSeasonState.Completed, token))
             return Result<LeagueSeatReservation>.Failure("The reservation does not belong to this player and league tournament.");
 
+        var qualified = seat.AdmissionSource == LeagueAdmissionSource.Qualification && seat.QualificationCandidateId != null &&
+            tier.AdmissionMode is LeagueAdmissionMode.QualificationBased or LeagueAdmissionMode.Hybrid &&
+            await (from candidate in db.LeagueQualificationCandidates
+                   join run in db.LeagueQualificationRuns on candidate.LeagueQualificationRunId equals run.Id
+                   join rule in db.QualificationRules on run.QualificationRuleId equals rule.Id
+                   join offer in db.TournamentInvitations on seat.Id equals offer.LeagueSeatReservationId
+                   where candidate.Id == seat.QualificationCandidateId && candidate.PlayerId == playerId &&
+                       rule.LeagueTierId == tier.Id && rule.LeagueSeasonId == tier.LeagueSeasonId &&
+                       offer.State == LeagueInvitationState.Accepted
+                   select offer.Id).AnyAsync(token);
+
         if (seat.ReleasedAtUtc.HasValue || seat.ReservedAtUtc > now || seat.ExpiresAtUtc <= now ||
-            seat.TransferLegId.HasValue || seat.QualificationCandidateId.HasValue ||
-            !(seat.AdmissionSource == LeagueAdmissionSource.DirectSelection &&
+            seat.TransferLegId.HasValue ||
+            !(qualified || seat.AdmissionSource == LeagueAdmissionSource.DirectSelection &&
                 tier.AdmissionMode is LeagueAdmissionMode.AdminManaged or LeagueAdmissionMode.Hybrid ||
               seat.AdmissionSource == LeagueAdmissionSource.OpenRegistration && tier.AdmissionMode == LeagueAdmissionMode.OpenRegistration))
             return Result<LeagueSeatReservation>.Failure("The reservation cannot be used for payment.");

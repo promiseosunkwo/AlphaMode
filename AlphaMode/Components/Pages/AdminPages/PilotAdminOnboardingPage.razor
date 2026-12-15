@@ -1,0 +1,80 @@
+@page "/admin/pilot-admin-onboarding"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(PilotAdminOnboarding.RatePolicy)]
+@layout AlphaMode.Components.Layout.AdminLayout
+@using System.ComponentModel.DataAnnotations
+@using AlphaMode.Services
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceProvider Services
+
+<PageTitle>Pilot Admin onboarding | AlphaMode</PageTitle>
+
+@if (!allowed)
+{
+    <p role="alert">Access denied.</p>
+}
+else
+{
+    <AdminPageHeader Title="Pilot Admin onboarding" Description="Issue or revoke a code for a locked pilot Admin. Use only an approved private handoff." />
+    @if (message is not null)
+    {
+        <p role="@(succeeded ? "status" : "alert")">@message</p>
+    }
+    @if (issuedCode is not null)
+    {
+        <label for="issued-pilot-code">One-time code for the verified recipient</label>
+        <textarea id="issued-pilot-code" readonly spellcheck="false" autocomplete="off">@issuedCode</textarea>
+        <p>Deliver this code through the approved recipient-restricted channel. It expires in 10 minutes.</p>
+    }
+    <EditForm Model="Input" FormName="pilot-admin-onboarding-issue" OnValidSubmit="ManageAsync" method="post" class="adm-panel">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+        <label for="pilot-target-id">Pilot Admin Identity ID</label>
+        <InputText id="pilot-target-id" @bind-Value="Input.TargetId" maxlength="450" autocomplete="off" />
+        <label for="pilot-operation">Action</label>
+        <InputSelect id="pilot-operation" @bind-Value="Input.Operation">
+            <option value="">Select an action</option>
+            <option value="issue">Issue or replace code</option>
+            <option value="revoke">Revoke code</option>
+        </InputSelect>
+        <label><InputCheckbox @bind-Value="Input.PrivateHandoffConfirmed" /> I verified the recipient and have an approved private handoff ready.</label>
+        <button type="submit" class="adm-button primary">Apply onboarding action</button>
+    </EditForm>
+}
+
+@code {
+    [SupplyParameterFromForm]
+    private InvitationForm Input { get; set; } = new();
+
+    private bool allowed, succeeded;
+    private string? message, issuedCode;
+
+    protected override async Task OnInitializedAsync() =>
+        allowed = Services.GetService<PilotAdminOnboarding>() is { } service && await service.CanManageAsync();
+
+    private async Task ManageAsync()
+    {
+        if (!allowed || Services.GetService<PilotAdminOnboarding>() is not { } service) return;
+        var target = Input.TargetId?.Trim();
+        var result = Input.Operation switch
+        {
+            "issue" => await service.IssueAsync(target, Input.PrivateHandoffConfirmed),
+            "revoke" => await service.RevokeAsync(target),
+            _ => null
+        };
+        succeeded = result?.Succeeded == true;
+        issuedCode = succeeded && Input.Operation == "issue" ? result!.Value : null;
+        message = succeeded ? issuedCode is null ? "Onboarding code revoked." : "Onboarding code issued."
+            : result?.Error ?? "Select a valid onboarding action.";
+        Input.PrivateHandoffConfirmed = false;
+    }
+
+    private sealed class InvitationForm
+    {
+        [Required, StringLength(450)]
+        public string? TargetId { get; set; }
+        [Required]
+        public string? Operation { get; set; }
+        public bool PrivateHandoffConfirmed { get; set; }
+    }
+}

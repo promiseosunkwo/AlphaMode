@@ -14,15 +14,26 @@ namespace AlphaMode.Application.Tests.Leagues;
 public sealed partial class LeagueSchemaSqlServerTests
 {
     [Fact]
+    public async Task OneAdministratorCanVerifyApproveAndReconcileWithoutGrants()
+    {
+        var admin = new ManualPaymentAuthorization(TestActor.Admin);
+        Assert.Equal("test-admin", await admin.GetAuthorizedActorIdAsync(ManualPaymentPermission.VerifyTransfers));
+        Assert.Equal("test-admin", await admin.GetAuthorizedActorIdAsync(ManualPaymentPermission.ApprovePaidLeagueTransfers));
+        Assert.Equal("test-admin", await admin.GetAuthorizedActorIdAsync(ManualPaymentPermission.ReconcileReceipts));
+        Assert.Null(await admin.GetAuthorizedActorIdAsync(ManualPaymentPermission.ManageAccounts));
+        Assert.Null(await admin.GetAuthorizedActorIdAsync(ManualPaymentPermission.VerifyOperatingEntityOwnership));
+    }
+
+    [Fact]
     public async Task ManualPaymentPoliciesRequireAnAdminAndUseApprovedDefaultWindows()
     {
         foreach (var permission in Enum.GetValues<ManualPaymentPermission>())
         {
-            Assert.Equal("test-admin", await new ManualPaymentAuthorization(TestActor.Admin).GetAuthorizedActorIdAsync(permission));
+            Assert.Equal("test-admin", await new ManualPaymentAuthorization(TestActor.Admin, TestAdministrativeGrants.AllFixtureGrants).GetAuthorizedActorIdAsync(permission));
             Assert.Null(await new ManualPaymentAuthorization(new TestActor("player")).GetAuthorizedActorIdAsync(permission));
             Assert.Null(await new ManualPaymentAuthorization(new TestActor(null)).GetAuthorizedActorIdAsync(permission));
         }
-        Assert.Null(await new ManualPaymentAuthorization(TestActor.Admin).GetAuthorizedActorIdAsync((ManualPaymentPermission)999));
+        Assert.Null(await new ManualPaymentAuthorization(TestActor.Admin, TestAdministrativeGrants.AllFixtureGrants).GetAuthorizedActorIdAsync((ManualPaymentPermission)999));
         var defaults = new TournamentManualPaymentSettings();
         Assert.Equal(24, defaults.PaymentWindowHours);
         Assert.Equal(24, defaults.VerificationGraceHours);
@@ -168,6 +179,6 @@ public sealed partial class LeagueSchemaSqlServerTests
         });
 
     private static ManualPaymentFoundationService Foundation(ApplicationDbContext db, TestActor actor) =>
-        new(db, new ManualPaymentAuthorization(actor), new SqlServerTournamentRegistrationLock(db),
+        new(db, new ManualPaymentAuthorization(actor, TestAdministrativeGrants.AllFixtureGrants), new SqlServerTournamentRegistrationLock(db),
             new SqlServerLeagueTransaction(db), TimeProvider.System);
 }

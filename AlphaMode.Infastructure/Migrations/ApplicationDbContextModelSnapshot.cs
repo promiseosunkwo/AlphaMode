@@ -112,6 +112,9 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Property<Guid>("ReceivingBankAccountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<byte>("SettlementProvenance")
+                        .HasColumnType("tinyint");
+
                     b.Property<DateTimeOffset>("VerifiedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -135,10 +138,16 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.ToTable("BankReceiptClaims", null, t =>
                         {
+                            t.HasTrigger("TR_BankReceiptClaims_Settlement");
+
                             t.HasCheckConstraint("CK_BankReceiptClaims_Amount", "[CreditedAmount] > 0");
 
                             t.HasCheckConstraint("CK_BankReceiptClaims_Dates", "[VerifiedAtUtc] >= [BankPostedAt]");
+
+                            t.HasCheckConstraint("CK_BankReceiptClaims_SettlementProvenance", "[SettlementProvenance] IN (0, 1, 2)");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.ChampionshipBracketNode", b =>
@@ -510,6 +519,194 @@ namespace AlphaMode.Infastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationDispute", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FirstAffectedRank")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("FirstAwardRank")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LastAffectedRank")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("LeagueQualificationRunId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ParentRoundId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PlacesAvailable")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("ResolvedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("SupersededAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("VacancyReservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VacancyReservationId")
+                        .IsUnique()
+                        .HasFilter("[VacancyReservationId] IS NOT NULL AND [SupersededAtUtc] IS NULL");
+
+                    b.HasIndex("LeagueQualificationRunId", "FirstAffectedRank", "LastAffectedRank")
+                        .IsUnique()
+                        .HasFilter("[ParentRoundId] IS NULL AND [VacancyReservationId] IS NULL");
+
+                    b.HasIndex("ParentRoundId", "FirstAffectedRank", "LastAffectedRank")
+                        .IsUnique()
+                        .HasFilter("[ParentRoundId] IS NOT NULL");
+
+                    b.ToTable("LeagueQualificationDisputes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LeagueQualificationDisputes_Dates", "[ResolvedAtUtc] IS NULL OR [ResolvedAtUtc] >= [CreatedAtUtc]");
+
+                            t.HasCheckConstraint("CK_LeagueQualificationDisputes_Positions", "[FirstAffectedRank] > 0 AND [LastAffectedRank] > [FirstAffectedRank] AND [PlacesAvailable] > 0 AND [PlacesAvailable] <= CAST([LastAffectedRank] AS bigint) - [FirstAffectedRank]");
+
+                            t.HasCheckConstraint("CK_LeagueQualificationDisputes_Scope", "([ParentRoundId] IS NULL OR [VacancyReservationId] IS NULL) AND ([FirstAwardRank] IS NULL OR ([FirstAwardRank] > 0 AND ([ParentRoundId] IS NOT NULL OR ([FirstAwardRank] >= [FirstAffectedRank] AND CAST([FirstAwardRank] AS bigint) + [PlacesAvailable] - 1 <= [LastAffectedRank]))))");
+                        });
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationDisputePlayer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DisputeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PlayerId");
+
+                    b.HasIndex("DisputeId", "PlayerId")
+                        .IsUnique();
+
+                    b.ToTable("LeagueQualificationDisputePlayers");
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationPlayoffEntrant", b =>
+                {
+                    b.Property<Guid>("PlayoffRoundId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("AwardedQualificationRank")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("PlayoffRank")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("QualifiedAtRank")
+                        .HasColumnType("int");
+
+                    b.HasKey("PlayoffRoundId", "PlayerId");
+
+                    b.HasIndex("PlayerId");
+
+                    b.HasIndex("PlayoffRoundId", "AwardedQualificationRank")
+                        .IsUnique()
+                        .HasFilter("[AwardedQualificationRank] IS NOT NULL");
+
+                    b.ToTable("LeagueQualificationPlayoffEntrants", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LeagueQualificationPlayoffEntrants_Ranks", "([PlayoffRank] IS NULL OR [PlayoffRank] > 0) AND ([AwardedQualificationRank] IS NULL OR ([AwardedQualificationRank] > 0 AND [PlayoffRank] IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_LeagueQualificationPlayoffEntrants_SharedRank", "[QualifiedAtRank] IS NULL OR ([QualifiedAtRank] > 0 AND [PlayoffRank] IS NOT NULL AND [AwardedQualificationRank] IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationPlayoffRound", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("DisputeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("FinalizedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FirstAwardRank")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Format")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PlacesAvailable")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResultFingerprint")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TournamentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DisputeId")
+                        .IsUnique()
+                        .HasFilter("[FinalizedAtUtc] IS NULL");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("TournamentId")
+                        .IsUnique();
+
+                    b.HasIndex("DisputeId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("LeagueQualificationPlayoffRounds", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LeagueQualificationPlayoffRounds_Finalized", "([FinalizedAtUtc] IS NULL AND [ResultFingerprint] IS NULL) OR ([FinalizedAtUtc] IS NOT NULL AND [FinalizedAtUtc] >= [CreatedAtUtc] AND [ResultFingerprint] IS NOT NULL AND LEN([ResultFingerprint]) = 64)");
+
+                            t.HasCheckConstraint("CK_LeagueQualificationPlayoffRounds_Format", "[Sequence] > 0 AND [FirstAwardRank] > 0 AND [PlacesAvailable] > 0 AND ([Format] = 3 OR ([Format] = 1 AND [PlacesAvailable] = 1))");
+                        });
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationRun", b =>
                 {
                     b.Property<Guid>("Id")
@@ -519,14 +716,41 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Property<DateTimeOffset>("CapturedAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<int>("FingerprintVersion")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsCurrent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("QualificationRuleId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("RunRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<DateTimeOffset>("SourceFinalizedAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("SourceFingerprint")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.HasKey("Id");
 
@@ -534,12 +758,71 @@ namespace AlphaMode.Infastructure.Migrations
                         .IsUnique();
 
                     b.HasIndex("QualificationRuleId")
+                        .IsUnique()
+                        .HasFilter("[IsCurrent] = 1");
+
+                    b.HasIndex("QualificationRuleId", "RunRevision")
                         .IsUnique();
 
                     b.ToTable("LeagueQualificationRuns", null, t =>
                         {
                             t.HasCheckConstraint("CK_LeagueQualificationRuns_Dates", "[CapturedAtUtc] >= [SourceFinalizedAtUtc]");
+
+                            t.HasCheckConstraint("CK_LeagueQualificationRuns_Fingerprint", "([State] <> 1 AND [FingerprintVersion] = 0 AND [SourceFingerprint] IS NULL) OR ([FingerprintVersion] > 0 AND [SourceFingerprint] IS NOT NULL AND LEN([SourceFingerprint]) = 64)");
+
+                            t.HasCheckConstraint("CK_LeagueQualificationRuns_Revision", "[RunRevision] > 0 AND (([IsCurrent] = 1 AND [State] IN (0, 1)) OR ([IsCurrent] = 0 AND [State] = 2))");
                         });
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationVacancyRecovery", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AdministratorId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ReservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ReviewedRunId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SourceFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<Guid?>("SupersededDisputeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("ReviewedRunId");
+
+                    b.HasIndex("SupersededDisputeId");
+
+                    b.HasIndex("ReservationId", "RecordedAtUtc", "Id");
+
+                    b.ToTable("LeagueQualificationVacancyRecoveries", (string)null);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueSeason", b =>
@@ -937,6 +1220,9 @@ namespace AlphaMode.Infastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<Guid?>("PaidLeagueTransferTermsId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("State")
                         .HasColumnType("int");
 
@@ -954,17 +1240,25 @@ namespace AlphaMode.Infastructure.Migrations
                     b.HasIndex("BankReceiptClaimId")
                         .IsUnique();
 
+                    b.HasIndex("PaidLeagueTransferTermsId")
+                        .IsUnique()
+                        .HasFilter("[PaidLeagueTransferTermsId] IS NOT NULL");
+
                     b.HasIndex("State", "UpdatedAtUtc", "Id")
                         .IsDescending(false, true, true);
 
                     b.ToTable("ManualPaymentReconciliationCases", null, t =>
                         {
+                            t.HasTrigger("TR_ManualPaymentReconciliationCases_Settlement");
+
                             t.HasCheckConstraint("CK_ManualPaymentReconciliationCases_Dates", "[CreatedAtUtc] <= [UpdatedAtUtc] AND DATEPART(TZOFFSET, [CreatedAtUtc]) = 0 AND DATEPART(TZOFFSET, [UpdatedAtUtc]) = 0");
 
                             t.HasCheckConstraint("CK_ManualPaymentReconciliationCases_Reason", "LEN(LTRIM(RTRIM([OriginalReason]))) > 0");
 
                             t.HasCheckConstraint("CK_ManualPaymentReconciliationCases_State", "[State] BETWEEN 0 AND 4");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.ManualPaymentReconciliationEvent", b =>
@@ -1037,12 +1331,16 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.ToTable("ManualPaymentReconciliationEvents", null, t =>
                         {
+                            t.HasTrigger("TR_ManualPaymentReconciliationEvents_Settlement");
+
                             t.HasCheckConstraint("CK_ManualPaymentReconciliationEvents_Decision", "LEN(LTRIM(RTRIM([AdministratorId]))) > 0 AND LEN(LTRIM(RTRIM([Reason]))) > 0 AND DATEPART(TZOFFSET, [RecordedAtUtc]) = 0");
 
                             t.HasCheckConstraint("CK_ManualPaymentReconciliationEvents_Refund", "([Action] = 2\n    AND [RefundAmount] IS NOT NULL AND [RefundAmount] > 0\n    AND [RefundCurrency] IS NOT NULL AND DATALENGTH([RefundCurrency]) = 3\n    AND [RefundCurrency] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^A-Z]%'\n    AND [RefundBankPostedAtUtc] IS NOT NULL AND [RefundBankPostedAtUtc] <= [RecordedAtUtc]\n    AND DATEPART(TZOFFSET, [RefundBankPostedAtUtc]) = 0\n    AND [NormalizedRefundTransactionReference] IS NOT NULL\n    AND LEN(LTRIM(RTRIM([NormalizedRefundTransactionReference]))) > 0\n    AND DATALENGTH([NormalizedRefundTransactionReference]) = DATALENGTH(LTRIM(RTRIM([NormalizedRefundTransactionReference])))\n    AND [NormalizedRefundTransactionReference] COLLATE Latin1_General_100_BIN2 =\n        UPPER([NormalizedRefundTransactionReference]) COLLATE Latin1_General_100_BIN2\n    AND [DebitBankInstitutionCode] IS NOT NULL AND DATALENGTH([DebitBankInstitutionCode]) = 6\n    AND [DebitBankInstitutionCode] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9]%'\n    AND [DebitAccountNumberFingerprint] IS NOT NULL AND DATALENGTH([DebitAccountNumberFingerprint]) = 64\n    AND [DebitAccountNumberFingerprint] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9A-F]%')\nOR ([Action] <> 2 AND [RefundAmount] IS NULL AND [RefundCurrency] IS NULL\n    AND [RefundBankPostedAtUtc] IS NULL AND [NormalizedRefundTransactionReference] IS NULL\n    AND [DebitBankInstitutionCode] IS NULL AND [DebitAccountNumberFingerprint] IS NULL)");
 
                             t.HasCheckConstraint("CK_ManualPaymentReconciliationEvents_Transition", "([Action] = 0 AND [PreviousState] IS NULL AND [ResultingState] = 0)\nOR ([Action] = 1 AND [PreviousState] IS NOT NULL AND [PreviousState] = 0 AND [ResultingState] = 1)\nOR ([Action] = 2 AND [PreviousState] IS NOT NULL AND [PreviousState] IN (1, 2) AND [ResultingState] IN (2, 3))\nOR ([Action] = 3 AND [PreviousState] IS NOT NULL AND [PreviousState] IN (0, 1) AND [ResultingState] = 4)");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.ManualPaymentRequest", b =>
@@ -1114,6 +1412,9 @@ namespace AlphaMode.Infastructure.Migrations
                         .HasColumnType("varchar(20)")
                         .UseCollation("Latin1_General_100_CI_AS");
 
+                    b.Property<byte>("SettlementIntent")
+                        .HasColumnType("tinyint");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -1166,14 +1467,20 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.ToTable("ManualPaymentRequests", null, t =>
                         {
+                            t.HasTrigger("TR_ManualPaymentRequests_Settlement");
+
                             t.HasCheckConstraint("CK_ManualPaymentRequests_Amount", "[ExpectedAmount] > 0");
 
                             t.HasCheckConstraint("CK_ManualPaymentRequests_Dates", "[PaymentDeadlineUtc] > [IssuedAtUtc] AND ([VerificationHoldUntilUtc] IS NULL OR [VerificationHoldUntilUtc] >= [PaymentDeadlineUtc])");
 
                             t.HasCheckConstraint("CK_ManualPaymentRequests_Hold", "([TournamentEntryHoldId] IS NULL AND [LeagueSeatReservationId] IS NOT NULL) OR ([TournamentEntryHoldId] IS NOT NULL AND [LeagueSeatReservationId] IS NULL)");
 
+                            t.HasCheckConstraint("CK_ManualPaymentRequests_SettlementIntent", "[SettlementIntent] IN (0, 1)");
+
                             t.HasCheckConstraint("CK_ManualPaymentRequests_State", "[Status] BETWEEN 0 AND 6 AND [FulfilmentStatus] BETWEEN 0 AND 3 AND ([FulfilmentStatus] NOT IN (1, 2) OR [Status] = 3) AND ([FulfilmentStatus] <> 1 OR [TournamentRegistrationId] IS NOT NULL)");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.ManualTransferSubmission", b =>
@@ -1472,6 +1779,113 @@ namespace AlphaMode.Infastructure.Migrations
                     b.ToTable("Notifications", (string)null);
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.PaidLeagueTransferTerms", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ApprovedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ApprovedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTimeOffset?>("CommittedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("ConsentedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal>("CreditAllocation")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("DestinationAccountRevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("DestinationFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("DestinationRegistrationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("InvitationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OperatingEntityId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("OriginalCredit")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("OriginalReceiptId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("RefundObligation")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TopUp")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("TopUpRequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DestinationAccountRevisionId");
+
+                    b.HasIndex("DestinationRegistrationId");
+
+                    b.HasIndex("InvitationId")
+                        .IsUnique()
+                        .HasFilter("[CommittedAtUtc] IS NOT NULL");
+
+                    b.HasIndex("OperatingEntityId");
+
+                    b.HasIndex("OriginalReceiptId")
+                        .IsUnique()
+                        .HasFilter("[CommittedAtUtc] IS NOT NULL");
+
+                    b.HasIndex("TopUpRequestId")
+                        .IsUnique()
+                        .HasFilter("[TopUpRequestId] IS NOT NULL");
+
+                    b.HasIndex("InvitationId", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("PaidLeagueTransferTerms", null, t =>
+                        {
+                            t.HasTrigger("TR_PaidLeagueTransferTerms_Settlement");
+
+                            t.HasCheckConstraint("CK_PaidLeagueTransferTerms_Amounts", "[OriginalCredit] > 0 AND [DestinationFee] >= 0 AND [CreditAllocation] >= 0 AND [TopUp] >= 0 AND [RefundObligation] >= 0 AND ([TopUp] = 0 OR [RefundObligation] = 0) AND [OriginalCredit] = [CreditAllocation] + [RefundObligation] AND [DestinationFee] = [CreditAllocation] + [TopUp]");
+
+                            t.HasCheckConstraint("CK_PaidLeagueTransferTerms_State", "[Revision] > 0 AND LEN([ApprovedBy]) > 0 AND LEN([Reason]) > 0 AND (([DestinationFee] = 0 AND [DestinationAccountRevisionId] IS NULL) OR ([DestinationFee] > 0 AND [DestinationAccountRevisionId] IS NOT NULL)) AND ([ConsentedAtUtc] IS NULL OR [ConsentedAtUtc] >= [ApprovedAtUtc]) AND ([TopUpRequestId] IS NULL OR ([TopUp] > 0 AND [ConsentedAtUtc] IS NOT NULL)) AND (([CommittedAtUtc] IS NULL AND [DestinationRegistrationId] IS NULL) OR ([CommittedAtUtc] IS NOT NULL AND [DestinationRegistrationId] IS NOT NULL AND [ConsentedAtUtc] IS NOT NULL AND [CommittedAtUtc] >= [ConsentedAtUtc]))");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.Payment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1546,6 +1960,61 @@ namespace AlphaMode.Infastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("Payments", (string)null);
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.PaymentOperatingEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("LegalName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RegistryCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RegistryCode")
+                        .IsUnique();
+
+                    b.ToTable("PaymentOperatingEntities");
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.PilotReceivingAccountFixture", b =>
+                {
+                    b.Property<Guid>("ReceivingBankAccountRevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FixtureId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ProvisionedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ProvisionedByAdminId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("ReceivingBankAccountRevisionId");
+
+                    b.HasIndex("FixtureId")
+                        .IsUnique();
+
+                    b.ToTable("PilotReceivingAccountFixtures", null, t =>
+                        {
+                            t.HasTrigger("TR_PilotReceivingAccountFixtures_Settlement");
+
+                            t.HasCheckConstraint("CK_PilotReceivingAccountFixtures_Provisioning", "LEN(LTRIM(RTRIM([ProvisionedByAdminId]))) > 0 AND DATEPART(TZOFFSET, [ProvisionedAtUtc]) = 0");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.Player", b =>
@@ -1899,6 +2368,71 @@ namespace AlphaMode.Infastructure.Migrations
                     b.ToTable("Rankings", (string)null);
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ReceivingAccountOwnershipVerification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvidenceReference")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("OperatingEntityId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ReceivingBankAccountRevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RevocationReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTimeOffset?>("RevokedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RevokedByAdminId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTimeOffset>("VerifiedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("VerifiedByAdminId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperatingEntityId");
+
+                    b.HasIndex("ReceivingBankAccountRevisionId")
+                        .IsUnique()
+                        .HasFilter("[RevokedAtUtc] IS NULL");
+
+                    b.HasIndex("ReceivingBankAccountRevisionId", "VerifiedAtUtc");
+
+                    b.ToTable("ReceivingAccountOwnershipVerifications", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReceivingAccountOwnershipVerifications_Evidence", "LEN([VerifiedByAdminId]) > 0 AND LEN([Method]) > 0 AND LEN([EvidenceReference]) > 0");
+
+                            t.HasCheckConstraint("CK_ReceivingAccountOwnershipVerifications_Revocation", "([RevokedAtUtc] IS NULL AND [RevokedByAdminId] IS NULL AND [RevocationReason] IS NULL) OR ([RevokedAtUtc] IS NOT NULL AND [RevokedAtUtc] >= [VerifiedAtUtc] AND [RevokedByAdminId] IS NOT NULL AND LEN([RevokedByAdminId]) > 0 AND [RevocationReason] IS NOT NULL AND LEN([RevocationReason]) > 0)");
+                        });
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.ReceivingBankAccount", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2007,8 +2541,12 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.ToTable("ReceivingBankAccountRevisions", null, t =>
                         {
+                            t.HasTrigger("TR_ReceivingBankAccountRevisions_PilotFixture");
+
                             t.HasCheckConstraint("CK_ReceivingBankAccountRevisions_Revision", "[RevisionNumber] > 0");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.ReceivingBankAccountVerification", b =>
@@ -2214,6 +2752,12 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("PaidSourceMembershipId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ReplacesReservationId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("RespondedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -2234,6 +2778,12 @@ namespace AlphaMode.Infastructure.Migrations
 
                     b.HasIndex("OperationId")
                         .IsUnique();
+
+                    b.HasIndex("PaidSourceMembershipId");
+
+                    b.HasIndex("ReplacesReservationId")
+                        .IsUnique()
+                        .HasFilter("[ReplacesReservationId] IS NOT NULL");
 
                     b.HasIndex("State", "DeadlineAtUtc");
 
@@ -2880,6 +3430,70 @@ namespace AlphaMode.Infastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationDispute", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationRun", null)
+                        .WithMany()
+                        .HasForeignKey("LeagueQualificationRunId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationPlayoffRound", null)
+                        .WithMany()
+                        .HasForeignKey("ParentRoundId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueSeatReservation", null)
+                        .WithMany()
+                        .HasForeignKey("VacancyReservationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationDisputePlayer", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationDispute", null)
+                        .WithMany()
+                        .HasForeignKey("DisputeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationPlayoffEntrant", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationPlayoffRound", null)
+                        .WithMany()
+                        .HasForeignKey("PlayoffRoundId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationPlayoffRound", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationDispute", null)
+                        .WithMany()
+                        .HasForeignKey("DisputeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.Tournament", null)
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationRun", b =>
                 {
                     b.HasOne("AlphaMode.Domain.Entities.QualificationRule", null)
@@ -2887,6 +3501,26 @@ namespace AlphaMode.Infastructure.Migrations
                         .HasForeignKey("QualificationRuleId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueQualificationVacancyRecovery", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueSeatReservation", null)
+                        .WithMany()
+                        .HasForeignKey("ReservationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationRun", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedRunId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueQualificationDispute", null)
+                        .WithMany()
+                        .HasForeignKey("SupersededDisputeId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.LeagueSeason", b =>
@@ -3005,6 +3639,11 @@ namespace AlphaMode.Infastructure.Migrations
                         .HasForeignKey("AlphaMode.Domain.Entities.ManualPaymentReconciliationCase", "BankReceiptClaimId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.PaidLeagueTransferTerms", null)
+                        .WithMany()
+                        .HasForeignKey("PaidLeagueTransferTermsId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.ManualPaymentReconciliationEvent", b =>
@@ -3147,6 +3786,42 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.PaidLeagueTransferTerms", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.ReceivingBankAccountRevision", null)
+                        .WithMany()
+                        .HasForeignKey("DestinationAccountRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentRegistration", null)
+                        .WithMany()
+                        .HasForeignKey("DestinationRegistrationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.TournamentInvitation", null)
+                        .WithMany()
+                        .HasForeignKey("InvitationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.PaymentOperatingEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OperatingEntityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.BankReceiptClaim", null)
+                        .WithMany()
+                        .HasForeignKey("OriginalReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.ManualPaymentRequest", null)
+                        .WithMany()
+                        .HasForeignKey("TopUpRequestId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.Payment", b =>
                 {
                     b.HasOne("AlphaMode.Domain.Entities.Player", "Player")
@@ -3170,6 +3845,15 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Navigation("Tournament");
 
                     b.Navigation("TournamentRegistration");
+                });
+
+            modelBuilder.Entity("AlphaMode.Domain.Entities.PilotReceivingAccountFixture", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.ReceivingBankAccountRevision", null)
+                        .WithOne()
+                        .HasForeignKey("AlphaMode.Domain.Entities.PilotReceivingAccountFixture", "ReceivingBankAccountRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.Player", b =>
@@ -3290,6 +3974,21 @@ namespace AlphaMode.Infastructure.Migrations
                     b.Navigation("Player");
                 });
 
+            modelBuilder.Entity("AlphaMode.Domain.Entities.ReceivingAccountOwnershipVerification", b =>
+                {
+                    b.HasOne("AlphaMode.Domain.Entities.PaymentOperatingEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OperatingEntityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.ReceivingBankAccountRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ReceivingBankAccountRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AlphaMode.Domain.Entities.ReceivingBankAccountRevision", b =>
                 {
                     b.HasOne("AlphaMode.Domain.Entities.ReceivingBankAccount", null)
@@ -3342,6 +4041,16 @@ namespace AlphaMode.Infastructure.Migrations
                         .HasForeignKey("LeagueSeatReservationId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueMembership", null)
+                        .WithMany()
+                        .HasForeignKey("PaidSourceMembershipId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AlphaMode.Domain.Entities.LeagueSeatReservation", null)
+                        .WithMany()
+                        .HasForeignKey("ReplacesReservationId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("AlphaMode.Domain.Entities.TournamentManualPaymentSettings", b =>

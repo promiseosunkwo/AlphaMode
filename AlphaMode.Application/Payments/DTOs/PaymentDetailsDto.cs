@@ -1,4 +1,4 @@
-﻿using AlphaMode.Domain.Enums;
+using AlphaMode.Domain.Enums;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,6 +30,7 @@ namespace AlphaMode.Application.Payments.DTOs
         public PaymentStatus Status { get; set; }
         public PaymentType Type { get; set; }
         public PaymentMethod Method { get; set; }
+        public SettlementProvenance? Provenance { get; set; }
 
         public string TransactionReference { get; set; } = string.Empty;
         public string? ProviderReference { get; set; }

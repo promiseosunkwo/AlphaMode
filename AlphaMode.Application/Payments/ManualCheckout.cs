@@ -7,7 +7,7 @@ public sealed record ManualCheckout(Guid Id, string Tournament, decimal Amount, 
     string AccountHolder, string AccountNumber, string Reference, string Instructions,
     DateTimeOffset PaymentDeadline, DateTimeOffset? VerificationDeadline, ManualTransferStatus Status,
     string? PlayerMessage = null, ManualPaymentFulfilmentStatus Fulfilment = ManualPaymentFulfilmentStatus.Pending,
-    PlayerManualFinancialStatus? Financial = null, TournamentRegistrationStatus? RegistrationStatus = null);
+    PlayerManualFinancialStatus? Financial = null, TournamentRegistrationStatus? RegistrationStatus = null, bool RequiresReview = false, SettlementIntent Intent = SettlementIntent.ExternalBank);
 public sealed record ManualTransferEvidence(string SenderName, string SenderBank, DateTimeOffset TransferTime);
 public sealed record PlayerManualPayment(Guid? RequestId, Guid TournamentId, string Tournament, string? Reference,
     ManualTransferStatus? Status, DateTimeOffset? Deadline, PlayerManualFinancialStatus? Financial = null);

@@ -5,6 +5,7 @@ namespace AlphaMode.Domain.Entities;
 
 public sealed class ManualPaymentRequest : BaseEntity
 {
+    public SettlementIntent SettlementIntent { get; init; }
     public Guid TournamentId { get; set; }
     public Guid PlayerId { get; set; }
     public Guid ReceivingBankAccountId { get; set; }

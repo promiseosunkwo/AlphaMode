@@ -42,7 +42,7 @@ public sealed partial class ManualVerificationService
 
         var rows = await AdminPaging.ReadAsync(query.OrderByDescending(x => x.IssuedAt).ThenByDescending(x => x.Id)
             .Select(x => new ManualVerificationRow(x.Id, x.Tournament, x.GamerTag, x.Bank, x.AccountEnding,
-                x.Amount, x.Currency, x.Reference, x.IssuedAt, x.Deadline, x.Status, x.Fulfilment)), page, size, token);
+                x.Amount, x.Currency, x.Reference, x.IssuedAt, x.Deadline, x.Status, x.Fulfilment, x.Intent)), page, size, token);
         return Result<PagedResult<ManualVerificationRow>>.Success(rows);
     }
 
@@ -60,7 +60,7 @@ public sealed partial class ManualVerificationService
         if (await AuthorizedActorAsync() is null) return Result<ManualVerificationDetail>.Failure("Access denied.");
         var request = await Rows(clock.GetUtcNow()).Where(x => x.Id == requestId)
             .Select(x => new ManualVerificationRow(x.Id, x.Tournament, x.GamerTag, x.Bank, x.AccountEnding,
-                x.Amount, x.Currency, x.Reference, x.IssuedAt, x.Deadline, x.Status, x.Fulfilment))
+                x.Amount, x.Currency, x.Reference, x.IssuedAt, x.Deadline, x.Status, x.Fulfilment, x.Intent))
             .SingleOrDefaultAsync(token);
         if (request is null) return Result<ManualVerificationDetail>.Failure("Payment request was not found.");
 
@@ -72,7 +72,7 @@ public sealed partial class ManualVerificationService
             .Select(x => new VerificationDecision(x.Kind, x.AdministratorId, x.Reason, x.PlayerMessage, x.DecidedAtUtc)).ToListAsync(token);
         var credit = await db.BankReceiptClaims.AsNoTracking().Where(x => x.ManualPaymentRequestId == requestId)
             .Select(x => new VerifiedBankCredit(x.NormalizedBankTransactionId, x.CreditedAmount, x.Currency,
-                x.BankPostedAt, x.VerifiedAtUtc, x.Id)).SingleOrDefaultAsync(token);
+                x.BankPostedAt, x.VerifiedAtUtc, x.Id, x.SettlementProvenance)).SingleOrDefaultAsync(token);
         string? reconciliation = null;
         if (request.Fulfilment == ManualPaymentFulfilmentStatus.ReconciliationRequired)
         {
@@ -107,7 +107,7 @@ public sealed partial class ManualVerificationService
             request.Status == ManualTransferStatus.NeedsInformation
         select new VerificationQueryRow
         {
-            Id = request.Id, AccountId = request.ReceivingBankAccountId, Tournament = tournament.Name, GamerTag = player.GamerTag,
+            Id = request.Id, Intent = request.SettlementIntent, AccountId = request.ReceivingBankAccountId, Tournament = tournament.Name, GamerTag = player.GamerTag,
             PlayerName = player.User.FirstName + " " + player.User.LastName, PlayerUsername = player.User.UserName ?? "",
             Bank = request.BankName, AccountEnding = request.AccountNumber.Length >= 4
                 ? request.AccountNumber.Substring(request.AccountNumber.Length - 4) : "",
@@ -119,6 +119,7 @@ public sealed partial class ManualVerificationService
 
     private sealed class VerificationQueryRow
     {
+        public SettlementIntent Intent { get; init; }
         public Guid Id { get; init; }
         public Guid AccountId { get; init; }
         public string Tournament { get; init; } = "";

@@ -158,6 +158,9 @@ public class TournamentPlayerRegistrationService : ITournamentPlayerRegistration
         DateTimeOffset timestamp, CancellationToken cancellationToken, bool applyingOwnedHold = false, bool enforceCapacity = false)
     {
         var now = timestamp.UtcDateTime;
+        if (await _context.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == request.TournamentId, cancellationToken))
+            return Result<RegistrationCandidate>.Failure("Official playoffs are limited to the recorded tied players.");
+
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == request.TournamentId, cancellationToken);
 
         if (tournament is null)

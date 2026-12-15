@@ -4,7 +4,7 @@ using AlphaMode.Application.Tournaments.Services;
 
 namespace AlphaMode.Services;
 
-public sealed class LeagueAuthorization(IQualificationAdministrator actor) : ILeagueAuthorization
+public sealed class LeagueAuthorization(IQualificationAdministrator actor, IAdministrativeGrantReader? grants = null) : ILeagueAuthorization
 {
     public async Task<string?> GetAuthorizedActorIdAsync(LeaguePermission permission)
     {
@@ -12,6 +12,10 @@ public sealed class LeagueAuthorization(IQualificationAdministrator actor) : ILe
             return null;
 
         var adminId = await actor.GetAdministratorIdAsync();
-        return string.IsNullOrWhiteSpace(adminId) ? null : adminId;
+        if (string.IsNullOrWhiteSpace(adminId)) return null;
+        if (DatabaseAdministrativeGrantReader.RequiresQualificationGrant(permission) &&
+            (grants is null || !await grants.HasGrantAsync(adminId, DatabaseAdministrativeGrantReader.Qualification)))
+            return null;
+        return adminId;
     }
 }

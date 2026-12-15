@@ -25,10 +25,18 @@ else
     <section class="portal-panel checkout-panel">
         <h2>@request.Tournament</h2>
         <p role="status">@(request.Financial?.Label ?? StatusLabel(request.Status))</p>
+        @if (request.Intent == SettlementIntent.PilotSimulation)
+        {
+            <p>Simulated — no funds moved. Do not send a bank transfer.</p>
+        }
         <dl>
             <dt>Requested amount</dt><dd>@request.Currency @request.Amount.ToString("N2")</dd>
             @if (request.Financial is { VerifiedAmount: { } verified } financial)
             {
+                @if (financial.Provenance is { } provenance)
+                {
+                    <dt>Settlement provenance</dt><dd>@SettlementLabels.Text(provenance)</dd>
+                }
                 <dt>Original verified credit</dt><dd>@financial.Currency @verified.ToString("N2")</dd>
                 @if (financial.RefundedAmount > 0)
                 {
@@ -71,7 +79,7 @@ else
             }
         }
 
-        @if (request.Status == ManualTransferStatus.Expired)
+        @if (request.Status == ManualTransferStatus.Expired && request.Intent == SettlementIntent.ExternalBank)
         {
             <p>Your place reservation expired. If you already transferred the money, an Admin can still confirm it.</p>
         }
@@ -95,8 +103,8 @@ else
         {
             <p>Your transfer details are awaiting verification. Your registration is still pending.</p>
         }
-        @if (request.Status == ManualTransferStatus.NeedsInformation ||
-            request.Status == ManualTransferStatus.AwaitingTransfer && request.AccountNumber.Length > 0)
+        @if (request.Intent == SettlementIntent.ExternalBank && !request.RequiresReview &&
+            (request.Status == ManualTransferStatus.NeedsInformation || request.Status == ManualTransferStatus.AwaitingTransfer && request.AccountNumber.Length > 0))
         {
             <form @onsubmit="SubmitAsync" @onsubmit:preventDefault>
                 <h3>Submit transfer details</h3>

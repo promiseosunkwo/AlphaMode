@@ -37,6 +37,8 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
     {
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
+        if (await _context.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == tournamentId, cancellationToken))
+            return Result.Failure("Official playoff lifecycle is controlled by the qualification dispute.");
 
         var qualifying = await IsQualifyingAsync(tournamentId, cancellationToken);
         return qualifying
@@ -97,6 +99,8 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
     {
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
+        if (await _context.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == tournamentId, cancellationToken))
+            return Result.Failure("Official playoff lifecycle is controlled by the qualification dispute.");
 
         if (await IsQualifyingAsync(tournamentId, cancellationToken))
             return Result.Failure("Qualifying tournaments cannot use the direct-entry start workflow.");
@@ -241,9 +245,29 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
     {
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
+        if (await _context.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == tournamentId, cancellationToken))
+            return Result.Failure("Official playoff lifecycle is controlled by the qualification dispute.");
 
         if (await IsQualifyingAsync(tournamentId, cancellationToken))
             return Result.Failure("Qualifying tournaments cannot use the direct-entry completion workflow.");
+        var tier = await _context.LeagueTiers.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.TournamentId == tournamentId, cancellationToken);
+        if (tier is null) return await CompleteInternalAsync(tournamentId, cancellationToken);
+        if (_leagueTransaction is null) return Result.Failure("Linked tournament completion is unavailable.");
+        var completion = await _leagueTransaction.ExecuteSerializableAsync(tier.LeagueSeasonId, [tournamentId], async ct =>
+        {
+            if (!await _context.LeagueTiers.AnyAsync(x => x.Id == tier.Id && x.TournamentId == tournamentId &&
+                    x.LeagueSeasonId == tier.LeagueSeasonId, ct) ||
+                !await LeagueRosterPolicy.IsActiveAsync(_context, tier.LeagueSeasonId, ct))
+                return Result<bool>.Failure("An Active linked league season is required.");
+            var result = await CompleteInternalAsync(tournamentId, ct);
+            return result.Succeeded ? Result<bool>.Success(true, result.Message) : Result<bool>.Failure(result.Error!);
+        }, cancellationToken);
+        return completion.Succeeded ? Result.Success(completion.Message) : Result.Failure(completion.Error!);
+    }
+
+    private async Task<Result> CompleteInternalAsync(Guid tournamentId, CancellationToken cancellationToken)
+    {
         var tournament = await _context.Tournaments.FirstOrDefaultAsync(x => x.Id == tournamentId, cancellationToken);
 
         if (tournament is null)
@@ -277,6 +301,8 @@ public sealed class TournamentLifecycleService : ITournamentLifecycleService
     {
         if (!await _actor.IsAdministratorAsync())
             return Result.Failure("Access denied.");
+        if (await _context.LeagueQualificationPlayoffRounds.AnyAsync(x => x.TournamentId == tournamentId, cancellationToken))
+            return Result.Failure("Official playoff lifecycle is controlled by the qualification dispute.");
 
         return await _registrationLock.ExecuteAsync(tournamentId, async ct =>
             await _context.LeagueTiers.AnyAsync(x => x.TournamentId == tournamentId, ct)

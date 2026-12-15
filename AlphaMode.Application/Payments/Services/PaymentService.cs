@@ -141,6 +141,10 @@ public class PaymentService : IPaymentService
                 Status = x.Status,
                 Type = x.Type,
                 Method = x.Method,
+                Provenance = _context.BankReceiptClaims.Where(c => c.PaymentId == x.Id)
+                    .Select(c => (SettlementProvenance?)c.SettlementProvenance).FirstOrDefault()
+                    ?? (x.Status == PaymentStatus.Completed && x.Method == PaymentMethod.BankTransfer
+                        ? SettlementProvenance.HistoricalUnresolved : null),
 
                 TransactionReference =
                     x.TransactionReference,
@@ -233,6 +237,10 @@ public class PaymentService : IPaymentService
 
                 Method =
                     x.Method,
+                Provenance = _context.BankReceiptClaims.Where(c => c.PaymentId == x.Id)
+                    .Select(c => (SettlementProvenance?)c.SettlementProvenance).FirstOrDefault()
+                    ?? (x.Status == PaymentStatus.Completed && x.Method == PaymentMethod.BankTransfer
+                        ? SettlementProvenance.HistoricalUnresolved : null),
 
                 TransactionReference =
                     x.TransactionReference,
@@ -271,21 +279,31 @@ public class PaymentService : IPaymentService
         if (!await _actor.IsAdministratorAsync())
             return Result<PaymentSummaryDto>.Failure("Access denied.");
 
-        var completedRevenue =
-            await _context.Payments
-                .AsNoTracking()
-                .Where(x =>
-                    x.Type == PaymentType.TournamentEntry &&
-                    x.Status == PaymentStatus.Completed &&
-                    !_context.BankReceiptClaims.Any(claim => claim.PaymentId == x.Id &&
-                        (x.Currency != "NGN" || _context.ManualPaymentRequests.Any(request =>
-                            request.Id == claim.ManualPaymentRequestId &&
-                            request.FulfilmentStatus != ManualPaymentFulfilmentStatus.Registered))))
-                .SumAsync(
-                    x => (decimal?)x.Amount,
-                    cancellationToken)
-                ?? 0;
+        var completed = await (
+            from payment in _context.Payments.AsNoTracking()
+            join claim in _context.BankReceiptClaims.AsNoTracking() on payment.Id equals claim.PaymentId into claims
+            from claim in claims.DefaultIfEmpty()
+            where payment.Type == PaymentType.TournamentEntry && payment.Status == PaymentStatus.Completed &&
+                (claim == null || _context.ManualPaymentRequests.Any(request => request.Id == claim.ManualPaymentRequestId &&
+                    request.FulfilmentStatus == ManualPaymentFulfilmentStatus.Registered))
+            group payment by new { payment.Currency, Provenance = claim == null
+                ? SettlementProvenance.HistoricalUnresolved : claim.SettlementProvenance } into settlements
+            select new CompletedSettlementTotal(settlements.Key.Currency, settlements.Key.Provenance, settlements.Sum(x => x.Amount)))
+            .ToListAsync(cancellationToken);
 
+        var obligations = await (
+            from terms in _context.PaidLeagueTransferTerms.AsNoTracking()
+            join claim in _context.BankReceiptClaims on terms.OriginalReceiptId equals claim.Id
+            where terms.CommittedAtUtc != null
+            group terms by new { claim.Currency, claim.SettlementProvenance } into settlements
+            select new CompletedSettlementTotal(settlements.Key.Currency, settlements.Key.SettlementProvenance,
+                settlements.Sum(x => x.RefundObligation))).ToListAsync(cancellationToken);
+        var totals = completed.Concat(obligations.Select(x => x with { Amount = -x.Amount }))
+            .GroupBy(x => new { x.Currency, x.Provenance })
+            .Select(x => new CompletedSettlementTotal(x.Key.Currency, x.Key.Provenance, x.Sum(item => item.Amount)))
+            .OrderBy(x => x.Currency).ThenBy(x => x.Provenance).ToArray();
+        var completedRevenue = totals.Where(x => x.Currency == "NGN" &&
+            x.Provenance == SettlementProvenance.IndependentlyVerifiedBank).Sum(x => x.Amount);
         var pendingAmount =
             await _context.Payments
                 .AsNoTracking()
@@ -328,6 +346,7 @@ public class PaymentService : IPaymentService
         var summary = new PaymentSummaryDto
         {
             CompletedRevenue = completedRevenue,
+            SettlementTotals = totals,
             PendingAmount = pendingAmount,
             CompletedCount = completedCount,
             PendingCount = pendingCount,

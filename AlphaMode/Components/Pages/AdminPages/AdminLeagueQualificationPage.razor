@@ -1,0 +1,253 @@
+@page "/admin/league-seasons/{SeasonId:guid}/qualification/{TierId:guid}"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@layout AlphaMode.Components.Layout.AdminLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Tournaments.Interfaces
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Application.TournamentStandings.Interfaces
+@using AlphaMode.Application.TournamentMatches.Interfaces
+@using AlphaMode.Application.TournamentMatches.Services
+@using AlphaMode.Domain.Enums
+@using AlphaMode.Components.Sections.AdminSectionComponents
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>League qualification | AlphaMode</PageTitle>
+<AdminPageHeader Title="League qualification" Description="Configure the source and review official cutoff playoffs." />
+<p><a href="@($"/admin/league-seasons/{SeasonId}")">Back to league season</a></p>
+@if (error is not null) { <p role="alert">@error</p> }
+@if (notice is not null) { <p role="status">@notice</p> }
+@if (view is { } data)
+{
+    <section class="adm-panel">
+        <h2>@data.Season · Tier @data.Tier</h2>
+        <p>@data.Places qualification places · @data.State</p>
+        @if (data.State == LeagueSeasonState.Draft)
+        {
+            <form @onsubmit="SaveRuleAsync" @onsubmit:preventDefault>
+                <div class="adm-form-grid">
+                    <label>Source tournament
+                        <select @bind="source">
+                            <option value="@Guid.Empty">Choose a completed league</option>
+                            @foreach (var item in data.Sources) { <option value="@item.Id">@item.Name</option> }
+                        </select>
+                    </label>
+                    <label>First qualifying position <input type="number" min="1" required @bind="first" /></label>
+                    <label>Last qualifying position <input type="number" min="1" required @bind="last" /></label>
+                </div>
+                <button class="adm-button primary" type="submit" disabled="@busy">Save qualification rule</button>
+            </form>
+        }
+        @if (data.Revision > 0 && data.RunState is null or LeagueQualificationRunState.Superseded)
+        {
+            <button type="button" class="adm-button primary" disabled="@busy" @onclick="CaptureAsync">Capture qualification candidates</button>
+        }
+        @if (data.RunId.HasValue)
+        {
+            <p>Run status · @data.RunState · @data.CandidateCount candidates</p>
+            <button type="button" class="adm-button secondary" disabled="@busy" @onclick="ReviewAsync">Check source evidence</button>
+        }
+        @if (data.State == LeagueSeasonState.Active && data.RunState == LeagueQualificationRunState.Captured)
+        {
+            <button type="button" class="adm-button primary" disabled="@busy" @onclick="() => OfferAsync(false)">Offer next qualification place</button>
+            <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => OfferAsync(true)">Replace declined or expired offer</button>
+        }
+        <form @onsubmit="ExpireAsync" @onsubmit:preventDefault>
+            <label>Expiry reason <input required maxlength="500" @bind="expiryReason" /></label>
+            <button type="submit" class="adm-button secondary" disabled="@busy">Expire due invitations</button>
+        </form>
+        @if (data.RunId.HasValue && data.RunState == LeagueQualificationRunState.Captured)
+        {
+            <form @onsubmit="RecoverAsync" @onsubmit:preventDefault>
+                                <label>Released vacancy
+                    <select required @bind="vacancyId">
+                        <option value="">Select a vacancy</option>
+                        @foreach (var vacancy in vacancies)
+                        {
+                            <option value="@vacancy.ReservationId">@vacancy.Player · @vacancy.State · @vacancy.ReservationId</option>
+                        }
+                    </select>
+                </label>
+                @foreach (var vacancy in vacancies.Where(x => x.ReservationId.ToString() == vacancyId))
+                {
+                    <p>Original run @vacancy.OriginalRunId · official dispute @vacancy.OfficialDisputeId · current reviewed run @data.RunId</p>
+                    @if (vacancy.ReviewedRunId.HasValue) { <p>Previous review @vacancy.ReviewedRunId · @vacancy.ReviewedFingerprint</p> }
+                }
+                <label>Recovery reason <input required maxlength="500" @bind="vacancyReason" /></label>
+                <button type="submit" class="adm-button secondary" disabled="@busy">Recover released vacancy</button>
+            </form>
+        }
+        @if (review is { } evidence)
+        {
+            <p>@evidence.State · @evidence.AcceptedInvitations accepted invitations</p>
+            @if (evidence.State == LeagueQualificationRunState.ReviewRequired && evidence.CurrentFingerprint is not null)
+            {
+                <form @onsubmit="RecaptureAsync" @onsubmit:preventDefault>
+                    <label>Review decision <input required maxlength="500" @bind="reviewReason" /></label>
+                    <button type="submit" class="adm-button secondary" disabled="@busy">Authorize recapture</button>
+                </form>
+            }
+        }
+    </section>
+    @foreach (var dispute in data.Disputes)
+    {
+        <section class="adm-panel">
+            <h3>@(dispute.IsReplacement ? "Replacement vacancy" : "Qualification cutoff")</h3>
+            <p>Positions @dispute.First to @dispute.Last · @dispute.Places places</p>
+            <p>@(dispute.Resolved ? "Resolved" : dispute.HasChildScopes ? "Awaiting follow-up playoff results" : "Official playoff required")</p>
+            @if (!dispute.Resolved && !dispute.HasChildScopes && dispute.Rounds.All(x => x.Finalized))
+            {
+                <button type="button" class="adm-button primary" disabled="@busy" @onclick="() => CreatePlayoffAsync(dispute.Id)">Create official playoff</button>
+            }
+            @foreach (var round in dispute.Rounds)
+            {
+                <h4>Round @round.Sequence · @round.Format</h4>
+                <ul>
+                    @foreach (var match in round.Matches)
+                    {
+                        <li>
+                            @match.Home vs @match.Away · @match.Status
+                            @if (!round.Finalized && match.Status != MatchStatus.Completed)
+                            {
+                                <button type="button" class="adm-button secondary" disabled="@busy" @onclick="() => SelectScore(round.Id, match.Id)">Enter score</button>
+                            }
+                        </li>
+                    }
+                </ul>
+                @if (!round.Finalized)
+                {
+                    <button type="button" class="adm-button primary" disabled="@busy" @onclick="() => FinalizeAsync(round.Id)">Finalize playoff</button>
+                }
+            }
+        </section>
+    }
+    @if (scoreMatch != Guid.Empty)
+    {
+        <form class="adm-panel" @onsubmit="RecordAsync" @onsubmit:preventDefault>
+            <h3>Official playoff score</h3>
+            <div class="adm-form-grid">
+                <label>Home goals <input type="number" min="0" required @bind="home" /></label>
+                <label>Away goals <input type="number" min="0" required @bind="away" /></label>
+                <label>Extra time <input type="checkbox" @bind="extraTime" /></label>
+                <label>Home penalties <input type="number" min="0" @bind="homePenalties" /></label>
+                <label>Away penalties <input type="number" min="0" @bind="awayPenalties" /></label>
+            </div>
+            <button class="adm-button primary" type="submit" disabled="@busy">Save official score</button>
+        </form>
+    }
+}
+
+@code {
+    [Parameter] public Guid SeasonId { get; set; }
+    [Parameter] public Guid TierId { get; set; }
+
+    private QualificationAdminView? view;
+    private LeagueQualificationReview? review;
+    private Guid source, scoreMatch, scoreRound;
+    private int first = 1, last = 1, home, away;
+    private int? homePenalties, awayPenalties;
+    private bool extraTime, busy;
+    private string reviewReason = "";
+    private string? error, notice;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<LeagueQualificationService>().GetAdminAsync(SeasonId, TierId);
+        view = result.Value;
+        if (view is not null)
+        {
+            source = view.Source ?? Guid.Empty;
+            first = view.First;
+            last = view.Last;
+            var vacancyResult = await scope.ServiceProvider.GetRequiredService<LeagueQualificationService>().GetVacancyReviewsAsync(SeasonId, TierId);
+            vacancies = vacancyResult.Value ?? [];
+        }
+        else error = result.Error;
+    }
+
+    private Task SaveRuleAsync() => RunAsync(async services => (await services.GetRequiredService<LeagueQualificationService>()
+        .ConfigureAsync(new(SeasonId, TierId, source, first, last, view!.Revision))).Error, "Qualification rule saved.");
+
+    private Task CaptureAsync() => RunAsync(async services => (await services.GetRequiredService<LeagueQualificationService>()
+        .CaptureAsync(new(SeasonId, TierId, view!.Revision, Guid.NewGuid()))).Error, "Qualification candidates captured.");
+
+    private Task CreatePlayoffAsync(Guid id) => RunAsync(async services => (await services.GetRequiredService<LeagueQualificationService>()
+        .CreatePlayoffAsync(new(id, Guid.NewGuid()), (TournamentService)services.GetRequiredService<ITournamentService>(),
+            services.GetRequiredService<ITournamentStandingsQueryService>())).Error, "Official playoff created.");
+
+    private IReadOnlyList<QualificationVacancyReview> vacancies = [];
+    private string expiryReason = "";
+    private string vacancyId = "";
+    private string vacancyReason = "";
+
+    private Task ExpireAsync() => RunAsync(async services => (await services.GetRequiredService<LeagueQualificationService>()
+        .ExpireTierInvitationsAsync(SeasonId, TierId, expiryReason)).Error, "Due invitations processed independently of replacements.");
+
+    private Task RecoverAsync() => RunAsync(async services => !Guid.TryParse(vacancyId, out var id)
+        ? "Enter a valid released vacancy reservation ID."
+        : (await services.GetRequiredService<LeagueQualificationService>()
+            .RecoverVacancyAsync(new(id, view!.RunId!.Value, Guid.NewGuid(), vacancyReason))).Error, "Vacancy recovery recorded.");
+
+    private Task OfferAsync(bool replacement) => RunAsync(async services => (await services.GetRequiredService<LeagueQualificationService>()
+        .IssueNextAsync(view!.RunId!.Value, Guid.NewGuid(), replacement)).Error, "Qualification invitation issued.");
+
+    private Task ReviewAsync() => RunAsync(async services =>
+    {
+        var result = await services.GetRequiredService<LeagueQualificationService>().ReviewStatusAsync(view!.RunId!.Value);
+        review = result.Value;
+        return result.Error;
+    }, "Source evidence checked.");
+
+    private Task RecaptureAsync() => RunAsync(async services =>
+    {
+        var result = await services.GetRequiredService<LeagueQualificationService>()
+            .AuthorizeRecaptureAsync(review!.RunId, review.CurrentFingerprint!, reviewReason);
+        if (result.Succeeded) review = null;
+        return result.Error;
+    }, "Previous run retained. Capture the new qualification run.");
+
+    private Task FinalizeAsync(Guid id) => RunAsync(async services =>
+        (await services.GetRequiredService<LeagueQualificationService>().FinalizePlayoffAsync(id)).Error, "Playoff finalized.");
+
+    private void SelectScore(Guid round, Guid match)
+    {
+        scoreRound = round;
+        scoreMatch = match;
+        home = away = 0;
+        homePenalties = awayPenalties = null;
+        extraTime = false;
+    }
+
+    private Task RecordAsync() => RunAsync(async services =>
+    {
+        var result = await services.GetRequiredService<LeagueQualificationService>().RecordPlayoffScoreAsync(
+            new(scoreRound, scoreMatch, home, away, extraTime, homePenalties, awayPenalties),
+            (MatchResultProcessor)services.GetRequiredService<IMatchResultProcessor>());
+        if (result.Succeeded) scoreMatch = Guid.Empty;
+        return result.Error;
+    }, "Official score saved.");
+
+    private async Task RunAsync(Func<IServiceProvider, Task<string?>> operation, string success)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            error = await operation(scope.ServiceProvider);
+            if (error is null) notice = success;
+            await LoadAsync();
+        }
+        catch (Exception) { error = "Qualification could not be updated."; }
+        finally { busy = false; }
+    }
+}

@@ -91,9 +91,11 @@ internal static class ManualPaymentExpiry
         return from seat in db.LeagueSeatReservations
                join tier in db.LeagueTiers on seat.LeagueTierId equals tier.Id
                where seat.ReleasedAtUtc == null && seat.ReservedAtUtc <= now && seat.TransferLegId == null &&
-                   seat.QualificationCandidateId == null &&
+
                    (seat.AdmissionSource == LeagueAdmissionSource.DirectSelection ||
-                    seat.AdmissionSource == LeagueAdmissionSource.OpenRegistration) &&
+                    seat.AdmissionSource == LeagueAdmissionSource.OpenRegistration ||
+                    seat.AdmissionSource == LeagueAdmissionSource.Qualification && db.TournamentInvitations.Any(i =>
+                        i.LeagueSeatReservationId == seat.Id && i.State == LeagueInvitationState.Accepted)) &&
                    !db.ManualPaymentRequests.Any(r => r.LeagueSeatReservationId == seat.Id &&
                        r.PlayerId == seat.PlayerId && r.TournamentId == tier.TournamentId && r.TournamentRegistrationId != null) &&
                    (seat.ExpiresAtUtc <= now || due.Any(r => r.LeagueSeatReservationId == seat.Id &&

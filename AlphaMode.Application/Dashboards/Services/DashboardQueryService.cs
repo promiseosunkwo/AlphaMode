@@ -193,8 +193,9 @@ public sealed class DashboardQueryService : IDashboardQueryService
                     p.Registration.Status == TournamentRegistrationStatus.CheckedIn &&
                     !_context.ChampionshipExclusions.Any(e => e.StageId == p.StageId && e.RegistrationId == p.RegistrationId))));
 
-    private static IQueryable<AlphaMode.Domain.Entities.Match> PlayedResults(IQueryable<AlphaMode.Domain.Entities.Match> matches) =>
+    private IQueryable<AlphaMode.Domain.Entities.Match> PlayedResults(IQueryable<AlphaMode.Domain.Entities.Match> matches) =>
         matches.Where(x => x.Status == MatchStatus.Completed &&
+            !_context.LeagueQualificationPlayoffRounds.Any(p => p.TournamentId == x.TournamentId) &&
             (x.ChampionshipStageId == null || (x.ResultType == MatchResultType.Played && x.Score != null)));
 
     private static IQueryable<AlphaMode.Domain.Entities.Match> FilterMatches(

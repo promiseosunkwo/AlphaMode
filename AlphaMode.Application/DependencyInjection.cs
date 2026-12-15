@@ -43,6 +43,7 @@ public static class DependencyInjection
         services.AddScoped<ChampionshipCompetition>();
         services.AddScoped<ChampionshipQueryService>();
         services.AddScoped<ITournamentService, TournamentService>();
+        services.AddScoped<AlphaMode.Application.Leagues.LeagueQualificationService>();
         services.AddScoped<AlphaMode.Application.Leagues.ILeagueCompetitionIntegrityService, AlphaMode.Application.Leagues.LeagueCompetitionIntegrityService>();
         services.AddScoped<AlphaMode.Application.Leagues.Interfaces.ILeagueSeasonManagementService, AlphaMode.Application.Leagues.LeagueSeasonManagementService>();
 
@@ -74,6 +75,7 @@ public static class DependencyInjection
         services.AddScoped<AlphaMode.Application.Payments.IManualCheckoutService, ManualCheckoutService>();
         services.AddScoped<AlphaMode.Application.Payments.IManualVerificationService, ManualVerificationService>();
         services.AddScoped<ManualPaymentExpiryBatch>();
+        services.AddScoped<ReceivingAccountOwnershipService>();
         services.AddScoped<AlphaMode.Application.Payments.IManualReconciliationService, ManualReconciliationService>();
         services.AddScoped<AlphaMode.Application.Payments.IManualPaymentFoundationService, AlphaMode.Application.Payments.Services.ManualPaymentFoundationService>();
 

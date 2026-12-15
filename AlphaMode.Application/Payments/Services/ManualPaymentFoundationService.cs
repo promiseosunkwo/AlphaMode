@@ -64,6 +64,7 @@ public sealed class ManualPaymentFoundationService(IApplicationDbContext db, IMa
         if (actor is null) return Result.Failure("Access denied.");
         if (!ValidReason(reason) || !TryDetails(input.Details, out var details))
             return Result.Failure("Enter valid bank details, including a six-digit NIP institution code, and a change reason of up to 500 characters.");
+        if (details.BankCode == "000000") return Result.Failure("This institution code is reserved for synthetic pilot fixtures.");
         var number = string.Concat((input.AccountNumber ?? "").Where(c => c != ' ' && c != '-'));
         if (number.Length is < 4 or > 34 || number.Any(c => !char.IsAsciiDigit(c)))
             return Result.Failure("Enter an account number containing 4–34 digits.");
@@ -92,6 +93,7 @@ public sealed class ManualPaymentFoundationService(IApplicationDbContext db, IMa
         var (account, original) = pair.Value;
         if (account.Status == ReceivingBankAccountStatus.Archived) return Result.Failure("Archived accounts are read-only.");
 
+        if (account.BankInstitutionCode == "000000") return Result.Failure("Synthetic pilot revisions are immutable.");
         if (!string.Equals(account.BankInstitutionCode, details.BankCode, StringComparison.Ordinal))
             return Result.Failure("Create a new receiving account when the routing bank changes.");
         account.Nickname = details.Nickname;
@@ -122,6 +124,7 @@ public sealed class ManualPaymentFoundationService(IApplicationDbContext db, IMa
         if (pair is null) return Stale();
         var (account, revision) = pair.Value;
         if (account.Status == ReceivingBankAccountStatus.Archived) return Result.Failure("Archived accounts are read-only.");
+        if (revision.BankCode == "000000") return Result.Failure("Use the pilot fixture verification workflow for a synthetic account.");
         var normalized = string.Concat((accountNumber ?? "").Where(c => c != ' ' && c != '-'));
         if (normalized != revision.AccountNumber || bankInstitutionCode?.Trim() != account.BankInstitutionCode)
             return Result.Failure("The independently checked account number or NIP institution code does not match this revision.");

@@ -16,6 +16,7 @@
 
 <PageTitle>League seasons | AlphaMode</PageTitle>
 <AdminPageHeader Title="League seasons" Description="Configure both tiers and prepare each roster for fixtures." />
+<a class="adm-button" href="/admin/league-transfers">Paid league transfers</a>
 
 @if (error is not null) { <p role="alert">@error</p> }
 @if (notice is not null) { <p role="status">@notice</p> }
@@ -81,6 +82,25 @@ else
             else
             {
                 <p>Tournament links, capacities, admission modes, and place allocations are frozen.</p>
+                @if (current.CompletionBlock is { } completionBlock)
+                {
+                    <p>@completionBlock</p>
+                }
+                @if (current.CanComplete)
+                {
+                    @if (completing)
+                    {
+                        <p>Complete this season now that both tier tournaments have finished?</p>
+                        <button class="adm-button primary" type="button" disabled="@busy" @onclick="CompleteAsync">
+                            @(busy ? "Completing season…" : "Confirm season completion")
+                        </button>
+                        <button class="adm-button secondary" type="button" disabled="@busy" @onclick="() => completing = false">Cancel</button>
+                    }
+                    else
+                    {
+                        <button class="adm-button primary" type="button" disabled="@busy" @onclick="() => completing = true">Complete Season</button>
+                    }
+                }
             }
         </section>
         @foreach (var tier in current.Tiers)
@@ -93,6 +113,10 @@ else
                     : tier.ReconciledRevision == tier.Revision ? "Roster reconciled and locked" : "Roster changed. Reconcile and lock again.")</p>
                 <p><a href="@($"/admin/tournaments/{tier.TournamentId}/participants")">Participants</a>
                     · <a href="@($"/admin/tournaments/{tier.TournamentId}/fixtures")">Fixtures</a></p>
+                @if (tier.Mode is LeagueAdmissionMode.QualificationBased or LeagueAdmissionMode.Hybrid)
+                {
+                    <p><a href="@($"/admin/league-seasons/{current.Season.Id}/qualification/{tier.TierId}")">Qualification and playoffs</a></p>
+                }
                 @if (integrity.TryGetValue(tier.TierId, out var report))
                 {
                     @if (report.Issues.Count > 0)
@@ -203,7 +227,7 @@ else
     private Guid? gameFilter;
     private LeagueSeasonState? stateFilter;
     private Guid? loadedId;
-    private bool loading = true, editing, busy;
+    private bool loading = true, editing, busy, completing;
     private string code = "", name = "";
     private string? error, notice;
 
@@ -211,6 +235,7 @@ else
     {
         if (!firstRender && loadedId == SeasonId) return;
         editing = false;
+        completing = false;
         loadedId = SeasonId;
         await LoadAsync();
         StateHasChanged();
@@ -286,6 +311,13 @@ else
     }, "Draft season saved.");
 
     private Task ActivateAsync() => RunAsync(async service => (await service.ActivateAsync(SeasonId!.Value)).Error, "Season activated.");
+
+    private Task CompleteAsync() => RunAsync(async service =>
+    {
+        var result = await service.CompleteAsync(SeasonId!.Value);
+        if (result.Succeeded) completing = false;
+        return result.Error;
+    }, "Season completed.");
 
     private Task ChangeRosterAsync(LeagueTierRoster tier, bool approve) => RunAsync(async service =>
         (approve

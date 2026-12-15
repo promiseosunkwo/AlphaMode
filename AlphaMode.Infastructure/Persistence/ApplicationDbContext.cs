@@ -65,6 +65,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<ReceivingBankAccount> ReceivingBankAccounts => Set<ReceivingBankAccount>();
     public DbSet<ReceivingBankAccountRevision> ReceivingBankAccountRevisions => Set<ReceivingBankAccountRevision>();
     public DbSet<ReceivingBankAccountVerification> ReceivingBankAccountVerifications => Set<ReceivingBankAccountVerification>();
+    public DbSet<PaymentOperatingEntity> PaymentOperatingEntities => Set<PaymentOperatingEntity>();
+    public DbSet<ReceivingAccountOwnershipVerification> ReceivingAccountOwnershipVerifications => Set<ReceivingAccountOwnershipVerification>();
     public DbSet<TournamentManualPaymentSettings> TournamentManualPaymentSettings => Set<TournamentManualPaymentSettings>();
     public DbSet<TournamentEntryHold> TournamentEntryHolds => Set<TournamentEntryHold>();
     public DbSet<ManualPaymentRequest> ManualPaymentRequests => Set<ManualPaymentRequest>();
@@ -73,6 +75,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<ManualPaymentReconciliationCase> ManualPaymentReconciliationCases => Set<ManualPaymentReconciliationCase>();
     public DbSet<ManualPaymentReconciliationEvent> ManualPaymentReconciliationEvents => Set<ManualPaymentReconciliationEvent>();
     public DbSet<BankReceiptClaim> BankReceiptClaims => Set<BankReceiptClaim>();
+    public DbSet<PilotReceivingAccountFixture> PilotReceivingAccountFixtures => Set<PilotReceivingAccountFixture>();
 
     public DbSet<LeagueSeason> LeagueSeasons => Set<LeagueSeason>();
     public DbSet<LeagueTier> LeagueTiers => Set<LeagueTier>();
@@ -80,9 +83,15 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<QualificationRule> QualificationRules => Set<QualificationRule>();
     public DbSet<LeagueQualificationRun> LeagueQualificationRuns => Set<LeagueQualificationRun>();
     public DbSet<LeagueQualificationCandidate> LeagueQualificationCandidates => Set<LeagueQualificationCandidate>();
+    public DbSet<LeagueQualificationDispute> LeagueQualificationDisputes => Set<LeagueQualificationDispute>();
+    public DbSet<LeagueQualificationDisputePlayer> LeagueQualificationDisputePlayers => Set<LeagueQualificationDisputePlayer>();
+    public DbSet<LeagueQualificationPlayoffRound> LeagueQualificationPlayoffRounds => Set<LeagueQualificationPlayoffRound>();
+    public DbSet<LeagueQualificationPlayoffEntrant> LeagueQualificationPlayoffEntrants => Set<LeagueQualificationPlayoffEntrant>();
     public DbSet<LeagueTransferRequest> LeagueTransferRequests => Set<LeagueTransferRequest>();
     public DbSet<LeagueTransferLeg> LeagueTransferLegs => Set<LeagueTransferLeg>();
     public DbSet<LeagueSeatReservation> LeagueSeatReservations => Set<LeagueSeatReservation>();
+    public DbSet<PaidLeagueTransferTerms> PaidLeagueTransferTerms => Set<PaidLeagueTransferTerms>();
+    public DbSet<LeagueQualificationVacancyRecovery> LeagueQualificationVacancyRecoveries => Set<LeagueQualificationVacancyRecovery>();
     public DbSet<TournamentInvitation> TournamentInvitations => Set<TournamentInvitation>();
     public DbSet<MembershipTransferHistory> MembershipTransferHistory => Set<MembershipTransferHistory>();
     public DbSet<LeagueUnderfilledApproval> LeagueUnderfilledApprovals => Set<LeagueUnderfilledApproval>();

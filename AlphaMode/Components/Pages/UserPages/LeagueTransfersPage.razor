@@ -1,0 +1,103 @@
+﻿@page "/dashboard/league-transfers"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@layout AlphaMode.Components.Layout.UserLayout
+@rendermode InteractiveServer
+@using AlphaMode.Application.Leagues
+@using AlphaMode.Application.Payments
+@using AlphaMode.Application.PlayerTournamentRegistrations.Services
+@using AlphaMode.Application.Tournaments.Services
+@using AlphaMode.Components.Sections.UserSectionComponents
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>Tier transfers | AlphaMode</PageTitle>
+<PortalPageHeader Eyebrow="Competition" Title="Tier transfers" Description="Review your financial terms and transfer history." />
+<a href="/dashboard/league-invitations">League invitations</a>
+@if (error is not null) { <p role="alert">@error</p> }
+@if (notice is not null) { <p role="status">@notice</p> }
+@if (loading) { <PortalSkeleton Label="Loading tier transfers" /> }
+else if (items.Count == 0) { <p>No paid Tier 1 opportunities.</p> }
+@foreach (var item in items)
+{
+    <article class="portal-panel" @key="item.InvitationId">
+        <h2>@item.Destination</h2>
+        <p>Current or former Tier 2 tournament: @item.Source</p>
+        <p>Offer deadline <time datetime="@item.Deadline.ToString("O")">@item.Deadline.ToLocalTime().ToString("g")</time></p>
+        @if (item.TermsId is not { } terms)
+        {
+            <p>@(item.Requested ? "Awaiting financial approval" : "Review the offer in League invitations")</p>
+        }
+        else
+        {
+            @if (item.Provenance is { } provenance) { <p>@SettlementLabels.Text(provenance)</p> }
+            <p>Terms revision @item.Revision. Original verified credit NGN @item.Credit.ToString("N2"). Tier 1 fee NGN @item.Fee.ToString("N2").</p>
+            <p>Credit carried forward NGN @item.Allocation.ToString("N2"). Top-up NGN @item.TopUp.ToString("N2"). Refund obligation NGN @item.Refund.ToString("N2").</p>
+            @if (item.Completed)
+            {
+                <p>Transferred to Tier 1.</p>
+                @if (item.Refund > 0)
+                {
+                    <p>@(item.Refunded == item.Refund ? "Refunded" : item.Refunded > 0 ? "Partially refunded" : "Refund outstanding").
+                        NGN @((item.Refund - item.Refunded).ToString("N2")) outstanding.</p>
+                }
+            }
+            else if (item.Deadline > DateTimeOffset.UtcNow)
+            {
+                <p>Your Tier 2 membership ends when the transfer commits.</p>
+                @if (item.TopUpRequest is { } payment)
+                {
+                    <a href="@($"/dashboard/manual-payment/{payment}")">Open top-up payment</a>
+                }
+                <button class="portal-button primary" type="button" disabled="@busy"
+                    @onclick="() => AcceptAsync(item.InvitationId, terms)">@(item.Consented ? "Finalize transfer" : "Accept these exact terms")</button>
+            }
+            else { <p>Offer expired. Contact support about any completed top-up.</p> }
+        }
+    </article>
+}
+
+@code {
+    private IReadOnlyList<PaidTierTransferView> items = [];
+    private bool loading = true, busy;
+    private string? error, notice;
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        await RefreshAsync();
+        StateHasChanged();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().GetPaidTransfersAsync(
+                services.GetRequiredService<IQualificationAdministrator>(), services.GetRequiredService<IManualPaymentAuthorization>(), false);
+            items = result.Value ?? [];
+            if (!result.Succeeded) error = result.Error;
+        }
+        catch (Exception) { error = "Transfer history could not be loaded."; }
+        finally { loading = false; }
+    }
+
+    private async Task AcceptAsync(Guid invitation, Guid terms)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var result = await services.GetRequiredService<LeagueQualificationService>().AcceptPaidTransferTermsAsync(invitation, terms,
+                services.GetRequiredService<IQualificationAdministrator>(), services.GetRequiredService<TournamentPlayerRegistrationService>());
+            if (!result.Succeeded) error = result.Error;
+            else notice = result.Message == "TopUp" ? "Open the top-up payment. Finalize after verification." : "Tier 1 transfer completed.";
+            await RefreshAsync();
+        }
+        catch (Exception) { error = "The transfer could not be saved."; }
+        finally { busy = false; }
+    }
+}
