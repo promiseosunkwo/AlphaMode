@@ -15,8 +15,15 @@
 @inject NavigationManager Navigation
 
 <PageTitle>League seasons | AlphaMode</PageTitle>
-<AdminPageHeader Title="League seasons" Description="Configure both tiers and prepare each roster for fixtures." />
-<a class="adm-button" href="/admin/league-transfers">Paid league transfers</a>
+<AdminPageHeader Title="League seasons" Description="Configure both tiers and prepare each roster for fixtures.">
+    <Actions>
+        <a class="adm-button secondary" href="/admin/league-transfers">Paid league transfers</a>
+        @if (!loading && SeasonId is null && !editing)
+        {
+            <button type="button" class="adm-button primary" @onclick="BeginCreate">Create season</button>
+        }
+    </Actions>
+</AdminPageHeader>
 
 @if (error is not null) { <p role="alert">@error</p> }
 @if (notice is not null) { <p role="status">@notice</p> }
@@ -24,7 +31,6 @@
 else if (SeasonId is null && !editing)
 {
     <section class="adm-panel">
-        <button type="button" class="adm-button primary" @onclick="BeginCreate">Create season</button>
         <div class="adm-form-grid">
             <label>Game
                 <select @bind="gameFilter"><option value="">All games</option>

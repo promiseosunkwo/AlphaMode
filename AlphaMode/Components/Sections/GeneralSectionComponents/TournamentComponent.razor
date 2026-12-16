@@ -37,13 +37,7 @@
                                 <div class="card-top"><span>@tournament.GameName</span><span>@tournament.Status</span></div>
                                 <h3>@tournament.Name</h3>
                                 <p>@tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</p>
-                                <div class="tournament-info">
-                                    <div><span>Players</span><strong>@(tournament.EntryMode == AlphaMode.Domain.Enums.TournamentEntryMode.TournamentWithQualifiers
-                            ? $"{tournament.RegisteredPlayers} registered · {tournament.FinalistCount} championship places"
-                            : $"{tournament.RegisteredPlayers} / {tournament.MaxPlayers}")</strong></div>
-                                    <div><span>Entry</span><strong>@(tournament.EntryFee == 0 ? "Free" : tournament.EntryFee.ToString("N0"))</strong></div>
-                                    <div><span>Format</span><strong>@tournament.Format</strong></div>
-                                </div>
+                                <TournamentFacts Tournament="tournament" />
                                 <a href="/tournaments/@tournament.Slug" class="btn btn-outline w-100">View Details</a>
                             </div>
                         }

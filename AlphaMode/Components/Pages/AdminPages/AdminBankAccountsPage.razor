@@ -9,7 +9,12 @@
 @inject IServiceScopeFactory ScopeFactory
 
 <PageTitle>Bank accounts | AlphaMode</PageTitle>
-<AdminPageHeader Title="Bank accounts" Description="Manage receiving accounts for manual tournament payments." />
+<AdminPageHeader Title="Bank accounts" Description="Manage receiving accounts for manual tournament payments.">
+    <Actions>
+        <a class="adm-button secondary" href="/admin/bank-accounts/ownership">Operating entity verification</a>
+        <button type="button" class="adm-button primary" disabled="@busy" @onclick="Add">Add account</button>
+    </Actions>
+</AdminPageHeader>
 
 @if (error is not null)
 {
@@ -24,9 +29,7 @@
     <PortalSkeleton Label="Loading bank accounts" />
 }
 
-<a class="adm-button" href="/admin/bank-accounts/ownership">Operating entity verification</a>
 <section class="adm-panel" aria-label="Receiving bank accounts">
-    <button type="button" class="adm-button primary" disabled="@busy" @onclick="Add">Add account</button>
     @if (accounts.Count == 0 && !loading && error is null)
     {
         <EmptyState Title="No receiving accounts" Message="Add an account and verify it before assigning it to a tournament." />

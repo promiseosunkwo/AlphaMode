@@ -1,0 +1,22 @@
+@using AlphaMode.Application.Tournaments.DTOs
+@using AlphaMode.Domain.Enums
+
+<dl class="tournament-facts">
+    @if (ShowStart)
+    {
+        <div><dt>Starts</dt><dd>@Tournament.StartDate.ToLocalTime().ToString("dd MMM yyyy")</dd></div>
+    }
+    <div><dt>Players</dt><dd>@(HasQualifiers ? $"{Tournament.RegisteredPlayers} registered" : $"{Tournament.RegisteredPlayers} / {Tournament.MaxPlayers}")</dd></div>
+    @if (HasQualifiers)
+    {
+        <div><dt>Championship</dt><dd>@Tournament.FinalistCount places</dd></div>
+    }
+    <div><dt>Entry</dt><dd>@(Tournament.EntryFee == 0 ? "Free" : Tournament.EntryFee.ToString("N0"))</dd></div>
+    <div><dt>Format</dt><dd>@(HasQualifiers ? "Knockout Qualifier" : Tournament.Format.ToString())</dd></div>
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public TournamentDto Tournament { get; set; } = default!;
+    [Parameter] public bool ShowStart { get; set; }
+    private bool HasQualifiers => Tournament.EntryMode == TournamentEntryMode.TournamentWithQualifiers;
+}

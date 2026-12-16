@@ -27,7 +27,7 @@
         <div class="championship-state" role="status">
             @if (championship.Champion is string champion)
             {
-                <strong>@(championship.ChampionConfirmed ? "Champion" : "Provisional champion") · @champion</strong>
+                <strong>@(IsConfirmedChampion ? "Confirmed champion" : "Provisional winner") · @champion</strong>
             }
             @if (championship.Status == TournamentStatus.Completed)
             {
@@ -35,7 +35,7 @@
             }
             else if (championship.Rounds.Count > 0)
             {
-                <span>Current published round · @championship.Rounds[^1].Number</span>
+                <span>@(championship.Champion is null ? "Championship in progress" : "Awaiting official confirmation") · Published round @championship.Rounds[^1].Number</span>
             }
             else
             {
@@ -89,6 +89,7 @@
     private TournamentFixtureDto? bracket;
     private bool loading;
     private bool error;
+    private bool IsConfirmedChampion => championship is { ChampionConfirmed: true, Status: TournamentStatus.Completed };
     private (Guid TournamentId, bool Personal)? requested;
 
     protected override Task OnParametersSetAsync()
@@ -153,7 +154,7 @@
     {
         if (node.UnderReview || node.ResultType == MatchResultType.DoubleForfeit) return "Under review";
         if (championship?.ChampionId == player)
-            return championship!.ChampionConfirmed ? "Champion" : "Provisional champion";
+            return IsConfirmedChampion ? "Confirmed champion" : "Provisional winner";
         if (node.WinnerId == player && node.IsBye) return "Advanced by bye";
         if (node.WinnerId == player && node.ResultType == MatchResultType.Walkover) return "Advanced by walkover";
         if (node.WinnerId == player) return "Advanced";

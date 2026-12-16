@@ -1,0 +1,19 @@
+.tournament-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+    gap: .5rem;
+    margin: .75rem 0;
+    min-width: 0;
+}
+
+.tournament-facts > div {
+    min-width: 0;
+    padding: .65rem .75rem;
+    border: 1px solid #303542;
+    border-radius: .6rem;
+    background: #151820;
+    overflow-wrap: anywhere;
+}
+
+.tournament-facts dt { color: #b4bac8; font-size: .75rem; }
+.tournament-facts dd { margin: .18rem 0 0; color: #f3f4f7; font-weight: 650; font-size: .875rem; }

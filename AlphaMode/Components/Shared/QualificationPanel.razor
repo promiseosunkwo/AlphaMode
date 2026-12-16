@@ -18,7 +18,7 @@
         }
         else if (available)
         {
-            <section class="qualification-panel @(Management ? "qualification-panel-admin" : null) @(Personal ? "qualification-panel-player" : null)">
+            <section class="qualification-panel @(Management ? "qualification-panel-admin" : null) @(Personal ? "qualification-panel-player" : null) @(PublicResults ? "qualification-panel-public" : null)">
                 <header>
                     <h2>Knockout qualification</h2>
                     <p>@finalists of @target championship places confirmed</p>
@@ -71,10 +71,43 @@
                             <textarea maxlength="500" @bind="reason"></textarea>
                         </label>
                     }
-                    <ul class="qualification-assignments">
+                    <ul class="qualification-assignments @(PublicResults ? "qualification-match-list" : null)" aria-label="Qualification round results">
                         @foreach (var item in assignments.Items)
                         {
                             <li @key="item.RegistrationId">
+                            @if (PublicResults)
+                            {
+                                <div class="qualification-match-players">
+                                    <strong>@item.Player</strong>
+                                    <span>@(item.MatchId is null ? "Bye" : item.Score ?? "vs")</span>
+                                    @if (item.MatchId is not null)
+                                    {
+                                        <strong>@(item.Opponent ?? "Awaiting opponent")</strong>
+                                    }
+                                </div>
+                                <div class="qualification-match-result">
+                                    <span class="qualification-outcome">@(item.MatchId is null ? "Bye" : item.Status?.ToString() ?? "Pending")</span>
+                                    @if (item.MatchId is null || item.Disputed || item.Excluded)
+                                    {
+                                        <span>@Outcome(item)</span>
+                                    }
+                                    else if (item.Status == MatchStatus.Completed && item.WinnerName is { } winner)
+                                    {
+                                        <span>Winner: @winner</span>
+                                        <span>@winner advanced. @(item.Winner ? item.Opponent : item.Player) eliminated.</span>
+                                    }
+                                    else if (item.Status == MatchStatus.Completed)
+                                    {
+                                        <span>No winner recorded.</span>
+                                    }
+                                    else if (item.Status != MatchStatus.Cancelled)
+                                    {
+                                        <span>Qualification pending</span>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
                                 <div class="qualification-entrant"><strong>@item.Player @(item.IsCurrentPlayer ? "(you)" : "")</strong>
                                     @if (Management && item.Opponent is not null) { <span>vs @item.Opponent</span> }
                                 </div>
@@ -103,6 +136,7 @@
                                         }
                                     </div>
                                 }
+                            }
                             </li>
                         }
                     </ul>
@@ -136,6 +170,7 @@
     private int loadedVersion;
     private List<RoundSummary> rounds = [];
     private PagedResult<Assignment> assignments = new();
+    private bool PublicResults => !Management && !Personal;
 
     protected override Task OnParametersSetAsync()
     {
@@ -203,6 +238,7 @@
 
             var query = db.QualificationAssignments.AsNoTracking().Where(a => a.RoundId == roundId &&
                 (!Personal || userId != null && a.Participant.Registration.Player.UserId == userId));
+            if (PublicResults) query = query.Where(a => a.MatchId == null || a.MatchSide == 1);
             var count = await query.CountAsync();
             if (Management && canManage) structuralByes = await query.CountAsync(a => a.MatchId == null);
             const int pageSize = 20;
@@ -218,6 +254,7 @@
                     Status = a.Match == null ? (MatchStatus?)null : a.Match.Status,
                     ResultType = a.Match == null ? (MatchResultType?)null : a.Match.ResultType,
                     Winner = a.Match != null && a.Match.WinnerId == a.Participant.Registration.PlayerId,
+                    WinnerName = a.Match == null || a.Match.Winner == null ? null : a.Match.Winner.GamerTag,
                     Disputed = a.Match != null && a.Match.QualificationDispute != null,
                     Excluded = db.QualificationExclusions.Any(e => e.StageId == a.StageId && e.RegistrationId == a.RegistrationId),
                     One = a.Match != null && a.Match.Score != null ? (int?)a.Match.Score.PlayerOneScore : null,
@@ -227,8 +264,8 @@
                 a.MatchSide, a.Player, a.IsCurrent, a.Opponent, a.Status, a.Winner, a.Disputed, a.Excluded,
                 a.Status == MatchStatus.Completed && a.ResultType == MatchResultType.Played &&
                     a.One is int home && a.Two is int away
-                    ? FormatScore(home, away, a.IsCurrent && a.IsAway && !Management)
-                    : null)).ToList(), page, pageSize, count);
+                    ? FormatScore(home, away, Personal && a.IsCurrent && a.IsAway)
+                    : null, a.WinnerName)).ToList(), page, pageSize, count);
         }
         catch (Exception ex)
         {
@@ -295,5 +332,5 @@
 
     private sealed record RoundSummary(Guid Id, int Number, bool Published);
     private sealed record Assignment(Guid RegistrationId, Guid? MatchId, int? MatchSide, string Player, bool IsCurrentPlayer,
-        string? Opponent, MatchStatus? Status, bool Winner, bool Disputed, bool Excluded, string? Score);
+        string? Opponent, MatchStatus? Status, bool Winner, bool Disputed, bool Excluded, string? Score, string? WinnerName);
 }

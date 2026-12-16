@@ -1,4 +1,4 @@
-<div class="qualifier-facts @(PlayerView ? "qualifier-facts-player" : null)">
+<div class="qualifier-facts @(PlayerView ? "qualifier-facts-player" : null) @(PublicView ? "qualifier-facts-public" : null)">
     <article>
         <span>ENTRY</span>
         <h3>Open Entry</h3>
@@ -13,4 +13,5 @@
 
 @code {
     [Parameter] public bool PlayerView { get; set; }
+    [Parameter] public bool PublicView { get; set; }
 }

@@ -1,0 +1,10 @@
+.tournament-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.card-top { flex-wrap: wrap; gap: .5rem; }
+.tournament-card > a { margin-top: auto; }
+.tournament-card > a:focus-visible { outline: 2px solid #ffad84; outline-offset: 3px; }

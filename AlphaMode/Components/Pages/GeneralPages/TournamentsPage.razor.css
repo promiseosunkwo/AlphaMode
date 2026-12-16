@@ -1,0 +1,11 @@
+.public-tournament-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.public-card-cover { gap: .5rem; flex-wrap: wrap; align-content: start; }
+.public-card-body { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.public-card-body .public-button { margin-top: auto; align-self: start; }
+.public-card-body .public-button:focus-visible { outline: 2px solid #ffad84; outline-offset: 3px; }

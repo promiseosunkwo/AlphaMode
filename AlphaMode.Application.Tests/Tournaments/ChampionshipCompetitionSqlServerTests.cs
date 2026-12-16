@@ -183,7 +183,8 @@ public sealed class ChampionshipCompetitionSqlServerTests(ITestOutputHelper outp
                     var markup = await RenderChampionshipAsync(db, clock, finalist.UserId, id);
                     Assert.Contains("You qualified for the championship.", markup);
                     Assert.Contains("Bracket rounds, scroll horizontally", markup);
-                    Assert.Contains("Provisional champion", markup);
+                    Assert.Contains("Provisional winner", markup);
+                    Assert.DoesNotContain("Confirmed champion", markup);
                     Assert.Equal(capacity - 1, System.Text.RegularExpressions.Regex.Matches(markup, "se-match-slot").Count);
                     var preview = Environment.GetEnvironmentVariable("ALPHAMODE_PHASE4_PREVIEW_PATH");
                     if (target == 128 && !string.IsNullOrWhiteSpace(preview))

@@ -1,0 +1,8 @@
+.adm-page-header { align-items: center; flex-wrap: wrap; gap: .85rem 1.5rem; }
+.adm-page-header > div { min-width: 0; overflow-wrap: anywhere; }
+.adm-page-actions { flex-wrap: wrap; max-width: 100%; }
+.adm-page-actions ::deep :is(button, a):focus-visible { outline: 2px solid var(--adm-primary); outline-offset: 3px; }
+
+@media (max-width: 780px) {
+    .adm-page-header { align-items: flex-start; }
+}

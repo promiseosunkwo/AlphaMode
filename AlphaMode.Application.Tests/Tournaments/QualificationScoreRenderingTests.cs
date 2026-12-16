@@ -43,19 +43,25 @@ public sealed class QualificationScoreRenderingTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PublicAndAdminScoresStayInHomeAwayOrder(bool management)
+    [InlineData(false, true, "3–1")]
+    [InlineData(false, false, "1–3")]
+    [InlineData(true, true, "3–1")]
+    public async Task PublicAndAdminScoresStayInHomeAwayOrder(bool management, bool homeWins, string score)
     {
-        await using var scenario = await Scenario.CreateAsync();
+        await using var scenario = await Scenario.CreateAsync(homeWins: homeWins);
 
         var html = await scenario.RenderAsync(scenario.Away, management: management);
 
         Assert.DoesNotContain("qualification-panel-player", html);
         Assert.Contains("qa-home", html);
         Assert.Contains("qa-away", html);
-        Assert.Equal(2, html.Split(">3–1</span>").Length - 1);
-        Assert.DoesNotContain(">1–3</span>", html);
+        Assert.Equal(management ? 2 : 1, html.Split($">{score}</span>").Length - 1);
+        Assert.DoesNotContain(homeWins ? ">1–3</span>" : ">3–1</span>", html);
+        if (!management)
+        {
+            Assert.Contains(homeWins ? "Winner: qa-home" : "Winner: qa-away", html);
+            Assert.Contains(homeWins ? "qa-away eliminated." : "qa-home eliminated.", html);
+        }
     }
 
     [Theory]

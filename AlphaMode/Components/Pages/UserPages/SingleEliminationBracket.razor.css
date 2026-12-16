@@ -1,4 +1,4 @@
-﻿.se-bracket-wrapper {
+.se-bracket-wrapper {
     width: 100%;
     min-width: 0;
 }
@@ -23,9 +23,9 @@
 .se-bracket {
     display: flex;
     align-items: stretch;
-    gap: 3.75rem;
+    gap: var(--bracket-gap, 2rem);
     min-width: max-content;
-    padding: .25rem 2.5rem 1rem .25rem;
+    padding: .25rem .25rem .75rem;
 }
 
 
@@ -42,8 +42,7 @@
 
 
 .se-round-header {
-    height: 64px;
-    flex: 0 0 64px;
+    min-height: 3rem;
 }
 
 
@@ -74,11 +73,9 @@
    ========================================================= */
 
 .se-round-body {
-    display: flex;
+    display: grid;
+    grid-auto-rows: 1fr;
     flex: 1;
-    flex-direction: column;
-    justify-content: space-around;
-    min-height: 650px;
 }
 
 
@@ -86,7 +83,7 @@
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 120px;
+    padding-block: .25rem;
 }
 
 
@@ -113,8 +110,8 @@
     align-items: center;
     justify-content: space-between;
     gap: .75rem;
-    min-height: 54px;
-    padding: .7rem .8rem;
+    min-height: 2.5rem;
+    padding: .45rem .65rem;
     transition: background .15s ease, opacity .15s ease;
 }
 
@@ -133,11 +130,9 @@
 
 
 .se-player-name {
-    overflow: hidden;
+    overflow-wrap: anywhere;
     font-size: .88rem;
     font-weight: 650;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 
@@ -166,7 +161,7 @@
 
 
 .se-player.eliminated {
-    opacity: .48;
+    opacity: .82;
 }
 
 
@@ -273,73 +268,36 @@
    Each match connects horizontally toward the next round.
    ========================================================= */
 
-.se-round:not(:last-child)
-.se-match-slot::after {
+.se-round:not(:last-child) .se-match-slot::after,
+.se-round:not(:first-child) .se-match-slot::before {
     content: "";
     position: absolute;
     top: 50%;
-    left: 100%;
-    width: 3.75rem;
-    height: 1px;
-    background: rgba(255, 255, 255, .16);
+    width: calc(var(--bracket-gap, 2rem) / 2);
+    border-top: 1px solid #596170;
+    pointer-events: none;
 }
 
+.se-round:not(:last-child) .se-match-slot::after { left: 100%; }
+.se-round:not(:first-child) .se-match-slot::before { right: 100%; }
 
-/* =========================================================
-   CONNECTOR — INCOMING
-
-   Later rounds receive the horizontal line coming from
-   the previous bracket branch.
-   ========================================================= */
-
-.se-round:not(:first-child)
-.se-match-slot::before {
-    content: "";
-    position: absolute;
-    top: 50%;
-    right: 100%;
-    width: 1.875rem;
-    height: 1px;
-    background: rgba(255, 255, 255, .16);
+.se-round:not(:last-child) .se-match-slot:nth-child(odd):not(:last-child)::after {
+    height: 50%;
+    border-inline-end: 1px solid #596170;
 }
 
-
-/* =========================================================
-   ROUND-TO-ROUND BRANCHES
-
-   These vertical branches visually join each pair of
-   previous-round matches.
-   ========================================================= */
-
-.se-round:not(:last-child)
-.se-match-slot:nth-child(odd)
-.se-match::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: calc(100% + 3.75rem);
-    width: 1px;
-    height: calc(50% + 60px);
-    background: rgba(255, 255, 255, .16);
+.se-round:not(:last-child) .se-match-slot:nth-child(even)::after {
+    top: 0;
+    height: 50%;
+    border-top: 0;
+    border-bottom: 1px solid #596170;
+    border-inline-end: 1px solid #596170;
 }
 
-
-.se-round:not(:last-child)
-.se-match-slot:nth-child(even)
-.se-match::after {
-    content: "";
-    position: absolute;
-    bottom: 50%;
-    left: calc(100% + 3.75rem);
-    width: 1px;
-    height: calc(50% + 60px);
-    background: rgba(255, 255, 255, .16);
+.se-bracket:has(> .se-round:only-child) {
+    justify-content: center;
+    min-width: 0;
 }
-
-
-/* =========================================================
-   LIVE MATCH
-   ========================================================= */
 
 .se-match.live {
     border-color: rgba(255, 255, 255, .2);
@@ -351,39 +309,8 @@
    ========================================================= */
 
 @media (max-width: 900px) {
-
-    .se-bracket {
-        gap: 3rem;
-        padding-right: 2rem;
-    }
-
-
-    .se-round {
-        width: 260px;
-        min-width: 260px;
-    }
-
-
-        .se-round:not(:last-child)
-        .se-match-slot::after {
-            width: 3rem;
-        }
-
-
-        .se-round:not(:first-child)
-        .se-match-slot::before {
-            width: 1.5rem;
-        }
-
-
-        .se-round:not(:last-child)
-        .se-match-slot:nth-child(odd)
-        .se-match::after,
-        .se-round:not(:last-child)
-        .se-match-slot:nth-child(even)
-        .se-match::after {
-            left: calc(100% + 3rem);
-        }
+    .se-bracket { --bracket-gap: 1.25rem; }
+    .se-round { width: min(260px, 80vw); min-width: min(260px, 80vw); }
 }
 .se-bracket-scroll:focus-visible {
     outline: 2px solid var(--portal-accent, #ff6727);
@@ -413,6 +340,7 @@
 }
 
 .se-isolated-round .se-round-body {
-    min-height: 0;
-    gap: .5rem;
+    display: grid;
+    grid-auto-rows: 1fr;
+    flex: 1;
 }

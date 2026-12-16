@@ -77,6 +77,14 @@
     line-height: 1.45;
 }
 
+.qualifier-facts-public {
+    --adm-bg: #151820;
+    --adm-line: #303542;
+    --adm-primary: #ffad84;
+    --adm-muted: #b4bac8;
+    color: #f3f4f7;
+}
+
 @media (max-width: 540px) {
     .qualifier-facts {
         grid-template-columns: minmax(0, 1fr);
